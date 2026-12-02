@@ -1,0 +1,6 @@
+{
+  "name": "SpeakMate AI",
+  "description": "SpeakMate AI — AI-Powered English Learning & Speaking Tutor with fast multilingual voice conversations, grammar coaching in 14 languages, pronunciation feedback, and daily practice reminders.",
+  "requestFramePermissions": ["microphone"],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

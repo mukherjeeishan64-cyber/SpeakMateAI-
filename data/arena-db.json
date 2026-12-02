@@ -1,0 +1,268 @@
+{
+  "nextUid": 100006,
+  "profiles": {
+    "gagjeNH69ZQeiuSaLklmRyi7qTC3": {
+      "playerId": "gagjeNH69ZQeiuSaLklmRyi7qTC3",
+      "displayName": "ISN GAMING",
+      "nameChangeCount": 0,
+      "eloRating": 0,
+      "roomCards": 0,
+      "walletBalanceInr": 25,
+      "wins": 0,
+      "losses": 0,
+      "draws": 0,
+      "winStreak": 0,
+      "bestStreak": 0,
+      "selectedBoardTheme": "EMERALD",
+      "soundSettings": {
+        "move": true,
+        "capture": true,
+        "check": true,
+        "gameOver": true
+      },
+      "solvedPuzzleIds": [],
+      "puzzleStreak": 0,
+      "bestPuzzleStreak": 0,
+      "puzzleEloEarned": 0,
+      "banned": false,
+      "banReason": "",
+      "uid": "100001"
+    },
+    "test_uid_check": {
+      "uid": "100002",
+      "playerId": "test_uid_check",
+      "displayName": "Player_0002",
+      "nameChangeCount": 0,
+      "eloRating": 0,
+      "roomCards": 0,
+      "walletBalanceInr": 25,
+      "wins": 0,
+      "losses": 0,
+      "draws": 0,
+      "winStreak": 0,
+      "bestStreak": 0,
+      "selectedBoardTheme": "EMERALD",
+      "soundSettings": {
+        "move": true,
+        "capture": true,
+        "check": true,
+        "gameOver": true
+      },
+      "solvedPuzzleIds": [],
+      "puzzleStreak": 0,
+      "bestPuzzleStreak": 0,
+      "puzzleEloEarned": 0,
+      "banned": false,
+      "banReason": ""
+    },
+    "p_ppjtaz2y": {
+      "uid": "100003",
+      "playerId": "p_ppjtaz2y",
+      "displayName": "Player_0003",
+      "nameChangeCount": 0,
+      "eloRating": 0,
+      "roomCards": 0,
+      "walletBalanceInr": 25,
+      "wins": 0,
+      "losses": 0,
+      "draws": 0,
+      "winStreak": 0,
+      "bestStreak": 0,
+      "selectedBoardTheme": "EMERALD",
+      "soundSettings": {
+        "move": true,
+        "capture": true,
+        "check": true,
+        "gameOver": true
+      },
+      "solvedPuzzleIds": [],
+      "puzzleStreak": 0,
+      "bestPuzzleStreak": 0,
+      "puzzleEloEarned": 0,
+      "banned": false,
+      "banReason": ""
+    },
+    "p_acpzlxw3": {
+      "uid": "100004",
+      "playerId": "p_acpzlxw3",
+      "displayName": "Player_0004",
+      "nameChangeCount": 0,
+      "eloRating": 0,
+      "roomCards": 0,
+      "walletBalanceInr": 25,
+      "wins": 0,
+      "losses": 0,
+      "draws": 0,
+      "winStreak": 0,
+      "bestStreak": 0,
+      "selectedBoardTheme": "EMERALD",
+      "soundSettings": {
+        "move": true,
+        "capture": true,
+        "check": true,
+        "gameOver": true
+      },
+      "solvedPuzzleIds": [],
+      "puzzleStreak": 0,
+      "bestPuzzleStreak": 0,
+      "puzzleEloEarned": 0,
+      "banned": false,
+      "banReason": ""
+    },
+    "OpaOUXqWxrPOcdGxtZ65LSUsrZz1": {
+      "uid": "100005",
+      "playerId": "OpaOUXqWxrPOcdGxtZ65LSUsrZz1",
+      "displayName": "Player_RZZ1",
+      "nameChangeCount": 0,
+      "eloRating": 24,
+      "roomCards": 0,
+      "walletBalanceInr": 25,
+      "wins": 0,
+      "losses": 0,
+      "draws": 0,
+      "winStreak": 0,
+      "bestStreak": 0,
+      "selectedBoardTheme": "EMERALD",
+      "soundSettings": {
+        "move": true,
+        "capture": true,
+        "check": true,
+        "gameOver": true
+      },
+      "solvedPuzzleIds": [
+        "p_back_rank_1",
+        "p_arabian_1",
+        "p_battery_black"
+      ],
+      "puzzleStreak": 3,
+      "bestPuzzleStreak": 3,
+      "puzzleEloEarned": 24,
+      "banned": false,
+      "banReason": ""
+    }
+  },
+  "matches": [],
+  "transactions": [],
+  "seedPlayers": [],
+  "appConfig": {
+    "appName": "CrownSquare Chess",
+    "tagline": "Multiplayer Chess · Live Voice, Tactical Puzzles & VIP Cards",
+    "maintenanceMode": false,
+    "maintenanceMessage": "CrownSquare Arena is undergoing brief maintenance. Matches and store actions will resume shortly.",
+    "announcementEnabled": false,
+    "announcementText": "",
+    "announcementLevel": "INFO",
+    "apkDownloadUrl": "/api/download/apk",
+    "features": {
+      "rankedEnabled": true,
+      "friendRoomEnabled": true,
+      "botPracticeEnabled": true,
+      "puzzlesEnabled": true,
+      "storeEnabled": true,
+      "voiceChatEnabled": true,
+      "textChatEnabled": true,
+      "guestModeEnabled": true,
+      "apkDownloadEnabled": true
+    },
+    "economy": {
+      "friendRoomCardCost": 1,
+      "freeNameChangesAllowed": 1,
+      "nameChangeCardCost": 1,
+      "startingWalletInr": 25,
+      "startingRoomCards": 0,
+      "startingElo": 0,
+      "rankedEloKFactor": 32,
+      "maxTopUpInr": 500,
+      "walletTopUpOptions": [
+        10,
+        25,
+        50,
+        100
+      ]
+    },
+    "storePacks": [
+      {
+        "id": "pack_starter_2",
+        "title": "Starter VIP Card Pack",
+        "subtitle": "2 VIP Cards — rename your profile (2nd+ change) or host Friend Rooms",
+        "cardCount": 2,
+        "priceInr": 5,
+        "featured": true,
+        "savingsLabel": "₹2.50 / VIP card",
+        "enabled": true
+      },
+      {
+        "id": "pack_club_6",
+        "title": "Club VIP Pack",
+        "subtitle": "6 VIP Cards for extra name changes & private friend rooms",
+        "cardCount": 6,
+        "priceInr": 15,
+        "featured": false,
+        "savingsLabel": "₹2.50 / VIP card",
+        "enabled": true
+      },
+      {
+        "id": "pack_tactician_12",
+        "title": "Tactician VIP Bundle",
+        "subtitle": "12 VIP Cards for tournament nights and profile customization",
+        "cardCount": 12,
+        "priceInr": 25,
+        "featured": false,
+        "savingsLabel": "Save ₹5",
+        "enabled": true
+      },
+      {
+        "id": "pack_gm_25",
+        "title": "Grandmaster VIP Vault",
+        "subtitle": "25 VIP Cards for serious chess circles",
+        "cardCount": 25,
+        "priceInr": 50,
+        "featured": false,
+        "savingsLabel": "Save ₹12.50",
+        "enabled": true
+      }
+    ],
+    "botTiers": [
+      {
+        "id": "NOVICE",
+        "title": "Aarav · Club Novice",
+        "elo": 950,
+        "depth": 1,
+        "blunderChance": 0.25,
+        "enabled": true
+      },
+      {
+        "id": "CLUB",
+        "title": "Meera · City Tactician",
+        "elo": 1250,
+        "depth": 2,
+        "blunderChance": 0.08,
+        "enabled": true
+      },
+      {
+        "id": "MASTER",
+        "title": "Vikram · FIDE Master",
+        "elo": 1550,
+        "depth": 3,
+        "blunderChance": 0.02,
+        "enabled": true
+      },
+      {
+        "id": "GRANDMASTER",
+        "title": "Grandmaster Engine",
+        "elo": 1850,
+        "depth": 3,
+        "blunderChance": 0,
+        "enabled": true
+      }
+    ],
+    "customPuzzles": [],
+    "disabledPuzzleIds": [],
+    "puzzleOverrides": {},
+    "adminEmails": [
+      "isngaming039@gmail.com"
+    ],
+    "updatedAtMs": 1795604558033
+  },
+  "adminAudit": []
+}

@@ -1,0 +1,348 @@
+{
+  "entities": {
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "Private learner profile storing preferences, XP, streak, progress counters, and subscription tier without PII.",
+      "type": "object",
+      "properties": {
+        "userId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "playerUid": {
+          "type": "string",
+          "minLength": 6,
+          "maxLength": 16,
+          "pattern": "^[0-9]{6,16}$"
+        },
+        "displayName": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 40
+        },
+        "learningLevel": {
+          "type": "string",
+          "enum": ["BEGINNER", "ELEMENTARY", "INTERMEDIATE", "ADVANCED"]
+        },
+        "explainLanguage": {
+          "type": "string",
+          "enum": [
+            "ENGLISH",
+            "BENGALI",
+            "HINDI",
+            "URDU",
+            "MARATHI",
+            "TAMIL",
+            "TELUGU",
+            "GUJARATI",
+            "PUNJABI",
+            "NEPALI",
+            "ARABIC",
+            "INDONESIAN",
+            "SPANISH",
+            "FRENCH"
+          ]
+        },
+        "preferredPersona": {
+          "type": "string",
+          "enum": ["FRIENDLY", "PROFESSIONAL", "PARTNER"]
+        },
+        "preferredVoice": {
+          "type": "string",
+          "enum": ["FEMALE", "MALE"]
+        },
+        "voiceSpeed": {
+          "type": "number"
+        },
+        "themeMode": {
+          "type": "string",
+          "enum": ["DARK", "LIGHT"]
+        },
+        "xpPoints": {
+          "type": "number"
+        },
+        "streakDays": {
+          "type": "number"
+        },
+        "lessonsCompletedCount": {
+          "type": "number"
+        },
+        "wordsLearnedCount": {
+          "type": "number"
+        },
+        "speakingMinutes": {
+          "type": "number"
+        },
+        "weeklyGoalMinutes": {
+          "type": "number"
+        },
+        "completedLessonIds": {
+          "type": "array",
+          "description": "IDs of completed lessons (bounded up to 100)."
+        },
+        "favoriteWords": {
+          "type": "array",
+          "description": "Saved favorite vocabulary words (bounded up to 100)."
+        },
+        "earnedBadges": {
+          "type": "array",
+          "description": "Earned achievement badge IDs (bounded up to 50)."
+        },
+        "planTier": {
+          "type": "string",
+          "enum": ["FREE", "PREMIUM"]
+        },
+        "accountStatus": {
+          "type": "string",
+          "enum": ["ACTIVE", "BANNED"]
+        },
+        "banReason": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 200
+        },
+        "reminderEnabled": {
+          "type": "boolean"
+        },
+        "reminderTime": {
+          "type": "string",
+          "minLength": 5,
+          "maxLength": 5,
+          "pattern": "^([01]\\d|2[0-3]):[0-5]\\d$"
+        },
+        "reminderDays": {
+          "type": "array",
+          "description": "Scheduled weekday numbers 0-6 (bounded 1 to 7)."
+        },
+        "reminderMessage": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 160
+        },
+        "learningGoal": {
+          "type": "string",
+          "enum": ["CAREER", "DAILY_SPEAKING", "SOCIAL_TRAVEL", "EXAMS_ACADEMIC"]
+        },
+        "speakingChallenge": {
+          "type": "string",
+          "enum": ["CONFIDENCE", "GRAMMAR", "VOCABULARY", "PRONUNCIATION"]
+        },
+        "onboardingCompleted": {
+          "type": "boolean"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "userId",
+        "displayName",
+        "learningLevel",
+        "explainLanguage",
+        "preferredPersona",
+        "preferredVoice",
+        "voiceSpeed",
+        "themeMode",
+        "xpPoints",
+        "streakDays",
+        "lessonsCompletedCount",
+        "wordsLearnedCount",
+        "speakingMinutes",
+        "weeklyGoalMinutes",
+        "completedLessonIds",
+        "favoriteWords",
+        "earnedBadges",
+        "planTier",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "LessonProgress": {
+      "title": "LessonProgress",
+      "description": "Per-lesson completion and quiz record owned by user.",
+      "type": "object",
+      "properties": {
+        "lessonId": { "type": "string", "minLength": 1, "maxLength": 64, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "userId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "level": { "type": "string", "enum": ["BEGINNER", "ELEMENTARY", "INTERMEDIATE", "ADVANCED"] },
+        "completed": { "type": "boolean" },
+        "quizScore": { "type": "number" },
+        "totalQuestions": { "type": "number" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["lessonId", "userId", "level", "completed", "quizScore", "totalQuestions", "updatedAt"]
+    },
+    "QuizAttempt": {
+      "title": "QuizAttempt",
+      "description": "Completed practice quiz attempt owned by user.",
+      "type": "object",
+      "properties": {
+        "attemptId": { "type": "string", "minLength": 2, "maxLength": 64, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "userId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "quizTitle": { "type": "string", "minLength": 2, "maxLength": 100 },
+        "category": { "type": "string", "minLength": 2, "maxLength": 40 },
+        "score": { "type": "number" },
+        "totalQuestions": { "type": "number" },
+        "xpEarned": { "type": "number" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["attemptId", "userId", "quizTitle", "category", "score", "totalQuestions", "xpEarned", "createdAt"]
+    },
+    "ConversationSummary": {
+      "title": "ConversationSummary",
+      "description": "Metadata summary of an AI speaking practice session (never raw voice recordings).",
+      "type": "object",
+      "properties": {
+        "sessionId": { "type": "string", "minLength": 2, "maxLength": 64, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "userId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "scenario": { "type": "string", "minLength": 2, "maxLength": 80 },
+        "persona": { "type": "string", "enum": ["FRIENDLY", "PROFESSIONAL", "PARTNER"] },
+        "messageCount": { "type": "number" },
+        "durationMinutes": { "type": "number" },
+        "lastTurnPreview": { "type": "string", "minLength": 1, "maxLength": 200 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["sessionId", "userId", "scenario", "persona", "messageCount", "durationMinutes", "lastTurnPreview", "createdAt", "updatedAt"]
+    },
+    "CurriculumLesson": {
+      "title": "CurriculumLesson",
+      "description": "Admin-managed English course lesson with objectives and bilingual explanations.",
+      "type": "object",
+      "properties": {
+        "lessonId": { "type": "string", "minLength": 2, "maxLength": 64, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "level": { "type": "string", "enum": ["BEGINNER", "ELEMENTARY", "INTERMEDIATE", "ADVANCED"] },
+        "title": { "type": "string", "minLength": 2, "maxLength": 100 },
+        "objective": { "type": "string", "minLength": 4, "maxLength": 240 },
+        "explanation": { "type": "string", "minLength": 4, "maxLength": 1200 },
+        "bengaliNote": { "type": "string", "minLength": 0, "maxLength": 600 },
+        "hindiNote": { "type": "string", "minLength": 0, "maxLength": 600 },
+        "exampleSentence": { "type": "string", "minLength": 2, "maxLength": 240 },
+        "published": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["lessonId", "level", "title", "objective", "explanation", "bengaliNote", "hindiNote", "exampleSentence", "published", "createdAt", "updatedAt"]
+    },
+    "VocabularyEntry": {
+      "title": "VocabularyEntry",
+      "description": "Admin-managed English vocabulary word with Bengali and Hindi meanings.",
+      "type": "object",
+      "properties": {
+        "wordId": { "type": "string", "minLength": 2, "maxLength": 64, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "word": { "type": "string", "minLength": 1, "maxLength": 60 },
+        "phonetic": { "type": "string", "minLength": 1, "maxLength": 60 },
+        "definition": { "type": "string", "minLength": 4, "maxLength": 240 },
+        "bengaliMeaning": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "hindiMeaning": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "example": { "type": "string", "minLength": 4, "maxLength": 200 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["wordId", "word", "phonetic", "definition", "bengaliMeaning", "hindiMeaning", "example", "createdAt"]
+    },
+    "QuizItem": {
+      "title": "QuizItem",
+      "description": "Admin-managed MCQ / practice question.",
+      "type": "object",
+      "properties": {
+        "quizId": { "type": "string", "minLength": 2, "maxLength": 64, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "level": { "type": "string", "enum": ["BEGINNER", "ELEMENTARY", "INTERMEDIATE", "ADVANCED"] },
+        "category": { "type": "string", "enum": ["GRAMMAR_MCQ", "FILL_BLANK", "TRANSLATION", "VOCABULARY"] },
+        "prompt": { "type": "string", "minLength": 4, "maxLength": 240 },
+        "options": { "type": "array", "description": "4 answer choices" },
+        "correctIndex": { "type": "number" },
+        "explanation": { "type": "string", "minLength": 4, "maxLength": 240 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["quizId", "level", "category", "prompt", "options", "correctIndex", "explanation", "createdAt"]
+    },
+    "NotificationItem": {
+      "title": "NotificationItem",
+      "description": "Admin learning reminder or daily challenge broadcast.",
+      "type": "object",
+      "properties": {
+        "noteId": { "type": "string", "minLength": 2, "maxLength": 64, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "title": { "type": "string", "minLength": 2, "maxLength": 80 },
+        "body": { "type": "string", "minLength": 4, "maxLength": 240 },
+        "active": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["noteId", "title", "body", "active", "createdAt"]
+    },
+    "SubscriptionRequest": {
+      "title": "SubscriptionRequest",
+      "description": "Subscription verification request awaiting confirmed payment approval before activating PREMIUM.",
+      "type": "object",
+      "properties": {
+        "reqId": { "type": "string", "minLength": 2, "maxLength": 64, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "userId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "planRequested": { "type": "string", "enum": ["PREMIUM"] },
+        "paymentReference": { "type": "string", "minLength": 4, "maxLength": 80 },
+        "status": { "type": "string", "enum": ["PENDING_VERIFICATION", "APPROVED", "REJECTED"] },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["reqId", "userId", "planRequested", "paymentReference", "status", "createdAt", "updatedAt"]
+    },
+    "AdminMember": {
+      "title": "AdminMember",
+      "description": "Trusted administrator record.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "label": { "type": "string", "minLength": 2, "maxLength": 60 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "label", "createdAt"]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserProfile" },
+      "description": "Owner-isolated learner profile, settings, XP, streaks, and planTier."
+    },
+    "/users/{userId}/lesson_progress/{lessonId}": {
+      "schema": { "$ref": "#/entities/LessonProgress" },
+      "description": "Per-lesson completion state protected by Master Gate."
+    },
+    "/users/{userId}/quiz_attempts/{attemptId}": {
+      "schema": { "$ref": "#/entities/QuizAttempt" },
+      "description": "Quiz attempt history owned by the learner."
+    },
+    "/users/{userId}/conversations/{sessionId}": {
+      "schema": { "$ref": "#/entities/ConversationSummary" },
+      "description": "AI conversation metadata summaries owned by the learner."
+    },
+    "/lessons/{lessonId}": {
+      "schema": { "$ref": "#/entities/CurriculumLesson" },
+      "description": "Publicly readable English curriculum lessons managed by admins."
+    },
+    "/vocabulary/{wordId}": {
+      "schema": { "$ref": "#/entities/VocabularyEntry" },
+      "description": "Publicly readable English-Bengali-Hindi vocabulary entries managed by admins."
+    },
+    "/quizzes/{quizId}": {
+      "schema": { "$ref": "#/entities/QuizItem" },
+      "description": "Publicly readable quiz bank managed by admins."
+    },
+    "/announcements/{noteId}": {
+      "schema": { "$ref": "#/entities/NotificationItem" },
+      "description": "Learning reminders and daily notices published by admins."
+    },
+    "/subscription_requests/{reqId}": {
+      "schema": { "$ref": "#/entities/SubscriptionRequest" },
+      "description": "Pending subscription payment verification records requiring admin confirmation."
+    },
+    "/admins/{adminUid}": {
+      "schema": { "$ref": "#/entities/AdminMember" },
+      "description": "Trusted admin allowlist managed exclusively by primary admin."
+    }
+  }
+}

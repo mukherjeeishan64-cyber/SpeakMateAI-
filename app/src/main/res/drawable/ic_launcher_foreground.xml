@@ -1,0 +1,30 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <!-- Center Cross on King Crown -->
+    <path
+        android:fillColor="#EAB308"
+        android:pathData="M51.5,27h5v7h6v5h-6v5h-5v-5h-6v-5h6z" />
+    <!-- Crown Silhouette Outline & Diagonals -->
+    <path
+        android:fillColor="#0D1117"
+        android:fillAlpha="0.88"
+        android:strokeColor="#EAB308"
+        android:strokeWidth="3.2"
+        android:strokeLineJoin="round"
+        android:pathData="M31,43L42,57L54,42L66,57L77,43L71,71L37,71Z" />
+    <!-- Crown Base Band -->
+    <path
+        android:fillColor="#EAB308"
+        android:pathData="M36,72h36v5.5h-36z" />
+    <!-- Crown Inner Lattice -->
+    <path
+        android:fillColor="#00000000"
+        android:strokeColor="#EAB308"
+        android:strokeWidth="2.4"
+        android:strokeLineCap="round"
+        android:pathData="M37,69L54,52L71,69" />
+</vector>
