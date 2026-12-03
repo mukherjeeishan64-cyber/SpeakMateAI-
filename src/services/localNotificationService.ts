@@ -1,3 +1,4 @@
+import {auth} from '../firebase.ts';
 import {
   AnnouncementDoc,
   AppNotificationItem,
@@ -10,6 +11,13 @@ import {
 } from '../shared/speakmateTypes.ts';
 
 export type NotificationPermissionState = 'granted' | 'denied' | 'default' | 'unsupported';
+export type WebPushStatus =
+  | 'unsupported'
+  | 'blocked'
+  | 'prompt'
+  | 'subscribing'
+  | 'connected'
+  | 'error';
 
 export interface ReminderSettings {
   enabled: boolean;
@@ -67,9 +75,353 @@ const PERMISSION_PROMPTED_SESSION_KEY = 'speakmate_notif_auto_prompted_v1';
 
 const SETTINGS_CHANGED_EVENT = 'speakmate:reminder-settings-changed';
 const PERMISSION_CHANGED_EVENT = 'speakmate:notification-permission-changed';
+const WEB_PUSH_STATUS_EVENT = 'speakmate:web-push-status-changed';
 const IN_APP_REMINDER_EVENT = 'speakmate:in-app-reminder';
 const FEED_CHANGED_EVENT = 'speakmate:notification-feed-changed';
 const OPEN_TARGET_EVENT = 'speakmate:open-target-from-notification';
+
+let currentWebPushStatus: WebPushStatus = computeInitialWebPushStatus();
+let lastWebPushError = '';
+let inFlightPushSync: Promise<PushSubscription | null> | null = null;
+let pushSyncDebounceTimer: number | null = null;
+
+function computeInitialWebPushStatus(): WebPushStatus {
+  if (
+    typeof window === 'undefined' ||
+    !('Notification' in window) ||
+    !('serviceWorker' in navigator) ||
+    !('PushManager' in window)
+  ) {
+    return 'unsupported';
+  }
+  if (window.Notification.permission === 'denied') return 'blocked';
+  return 'prompt';
+}
+
+function setWebPushStatus(status: WebPushStatus, error: string = ''): void {
+  currentWebPushStatus = status;
+  lastWebPushError = error;
+  if (typeof window !== 'undefined') {
+    window.dispatchEvent(
+      new CustomEvent(WEB_PUSH_STATUS_EVENT, {
+        detail: {status, error},
+      }),
+    );
+  }
+}
+
+export function getWebPushStatus(): {status: WebPushStatus; error: string} {
+  return {status: currentWebPushStatus, error: lastWebPushError};
+}
+
+export function subscribeWebPushStatus(
+  listener: (info: {status: WebPushStatus; error: string}) => void,
+): () => void {
+  if (typeof window === 'undefined') return () => undefined;
+  const handler = (e: Event) => {
+    const detail = (e as CustomEvent<{status: WebPushStatus; error: string}>).detail;
+    listener(detail ?? getWebPushStatus());
+  };
+  window.addEventListener(WEB_PUSH_STATUS_EVENT, handler);
+  return () => window.removeEventListener(WEB_PUSH_STATUS_EVENT, handler);
+}
+
+export function isIosSafariNotStandalone(): boolean {
+  if (typeof window === 'undefined' || typeof navigator === 'undefined') return false;
+  const ua = navigator.userAgent || '';
+  const isIos =
+    /iPad|iPhone|iPod/i.test(ua) ||
+    (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+  if (!isIos) return false;
+  const standalone =
+    (navigator as Navigator & {standalone?: boolean}).standalone === true ||
+    window.matchMedia?.('(display-mode: standalone)')?.matches === true;
+  return !standalone;
+}
+
+function urlBase64ToUint8Array(base64String: string): Uint8Array<ArrayBuffer> {
+  const padding = '='.repeat((4 - (base64String.length % 4)) % 4);
+  const base64 = (base64String + padding).replace(/-/g, '+').replace(/_/g, '/');
+  const rawData = window.atob(base64);
+  const buffer = new ArrayBuffer(rawData.length);
+  const outputArray = new Uint8Array(buffer);
+  for (let i = 0; i < rawData.length; i += 1) {
+    outputArray[i] = rawData.charCodeAt(i);
+  }
+  return outputArray;
+}
+
+function sameByteArrays(a: Uint8Array, b: Uint8Array): boolean {
+  if (a.length !== b.length) return false;
+  for (let i = 0; i < a.length; i += 1) {
+    if (a[i] !== b[i]) return false;
+  }
+  return true;
+}
+
+async function getPushJsonHeaders(): Promise<Record<string, string>> {
+  const headers: Record<string, string> = {'Content-Type': 'application/json'};
+  try {
+    const token = await auth.currentUser?.getIdToken();
+    if (token) {
+      headers.Authorization = `Bearer ${token}`;
+    }
+  } catch {
+    // Guest or unverified users still subscribe cleanly at device level
+  }
+  return headers;
+}
+
+export async function syncWebPushSubscription(
+  settingsOverride?: ReminderSettings,
+): Promise<PushSubscription | null> {
+  if (
+    typeof window === 'undefined' ||
+    !('Notification' in window) ||
+    !('serviceWorker' in navigator) ||
+    !('PushManager' in window)
+  ) {
+    setWebPushStatus('unsupported');
+    return null;
+  }
+
+  const perm = getNotificationPermissionStatus();
+  if (perm === 'denied') {
+    setWebPushStatus('blocked');
+    return null;
+  }
+  if (perm !== 'granted') {
+    setWebPushStatus('prompt');
+    return null;
+  }
+
+  if (inFlightPushSync) {
+    return inFlightPushSync;
+  }
+
+  inFlightPushSync = (async () => {
+    try {
+      setWebPushStatus('subscribing');
+      let reg = await navigator.serviceWorker.getRegistration('/');
+      if (!reg) {
+        reg = await navigator.serviceWorker.register('/sw.js', {scope: '/'});
+      }
+      const readyReg = (await navigator.serviceWorker.ready.catch(() => reg)) || reg;
+      if (!readyReg?.pushManager) {
+        setWebPushStatus('unsupported');
+        return null;
+      }
+
+      const keyRes = await fetch('/api/push/vapid-public-key');
+      if (!keyRes.ok) {
+        throw new Error('Could not reach push key endpoint.');
+      }
+      const keyData = (await keyRes.json()) as {publicKey?: string};
+      const publicKey = (keyData.publicKey || '').trim();
+      if (!publicKey) {
+        throw new Error('Server push key unavailable.');
+      }
+
+      const expectedKeyBytes = urlBase64ToUint8Array(publicKey);
+      let sub = await readyReg.pushManager.getSubscription();
+      if (sub?.options?.applicationServerKey) {
+        const existingBytes = new Uint8Array(sub.options.applicationServerKey);
+        if (!sameByteArrays(existingBytes, expectedKeyBytes)) {
+          await sub.unsubscribe().catch(() => false);
+          sub = null;
+        }
+      }
+
+      if (!sub) {
+        sub = await readyReg.pushManager.subscribe({
+          userVisibleOnly: true,
+          applicationServerKey: expectedKeyBytes,
+        });
+      }
+
+      const headers = await getPushJsonHeaders();
+      const timeZone = Intl.DateTimeFormat().resolvedOptions().timeZone || '';
+      const tzOffsetMin = new Date().getTimezoneOffset();
+
+      const saveRes = await fetch('/api/push/subscribe', {
+        method: 'POST',
+        headers,
+        body: JSON.stringify({
+          subscription: sub.toJSON(),
+          settings: settingsOverride ?? getReminderSettings(),
+          learner: getStoredLearnerContext(),
+          timeZone,
+          tzOffsetMin,
+        }),
+      });
+
+      if (!saveRes.ok) {
+        const errBody = (await saveRes.json().catch(() => ({}))) as {error?: string};
+        throw new Error(errBody.error || 'Failed to register device with push server.');
+      }
+
+      setWebPushStatus('connected');
+      return sub;
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Push registration failed.';
+      setWebPushStatus('error', msg);
+      return null;
+    } finally {
+      inFlightPushSync = null;
+    }
+  })();
+
+  return inFlightPushSync;
+}
+
+function scheduleDebouncedPushSync(settingsOverride?: ReminderSettings): void {
+  if (typeof window === 'undefined' || getNotificationPermissionStatus() !== 'granted') return;
+  if (pushSyncDebounceTimer !== null) {
+    window.clearTimeout(pushSyncDebounceTimer);
+  }
+  pushSyncDebounceTimer = window.setTimeout(() => {
+    pushSyncDebounceTimer = null;
+    void syncWebPushSubscription(settingsOverride);
+  }, 800);
+}
+
+async function markPracticedOnPushServer(dateKey: string): Promise<void> {
+  try {
+    if (
+      typeof window === 'undefined' ||
+      !('serviceWorker' in navigator) ||
+      !('PushManager' in window)
+    ) {
+      return;
+    }
+    const reg = await navigator.serviceWorker.getRegistration('/');
+    const sub = await reg?.pushManager.getSubscription();
+    if (!sub?.endpoint) return;
+    await fetch('/api/push/mark-practiced', {
+      method: 'POST',
+      headers: {'Content-Type': 'application/json'},
+      body: JSON.stringify({endpoint: sub.endpoint, dateKey}),
+    });
+  } catch {
+    // Ignore transient offline errors
+  }
+}
+
+export async function sendRealMobilePushTest(options?: {
+  delaySeconds?: number;
+  slot?: 'PRIMARY' | 'STREAK_SAVER' | 'MORNING_SPARK';
+}): Promise<{ok: boolean; scheduled?: boolean; delaySeconds?: number; error?: string}> {
+  if (typeof window === 'undefined' || !('Notification' in window)) {
+    return {ok: false, error: 'Notifications are not supported on this browser.'};
+  }
+  if (!('PushManager' in window) || !('serviceWorker' in navigator)) {
+    return {
+      ok: false,
+      error: isIosSafariNotStandalone()
+        ? 'On iPhone/iPad, tap Share -> Add to Home Screen first to receive mobile bar alerts.'
+        : 'Mobile Web Push requires Chrome, Edge, Samsung Internet, or installed PWA mode.',
+    };
+  }
+
+  let perm = getNotificationPermissionStatus();
+  if (perm === 'default') {
+    perm = await requestNotificationPermission();
+  }
+  if (perm !== 'granted') {
+    return {
+      ok: false,
+      error: isRunningInEmbeddedFrame()
+        ? 'Preview frame blocks notification permission. Tap "Open Full Tab" first.'
+        : 'Allow notifications in your browser/phone site settings first.',
+    };
+  }
+
+  const sub = await syncWebPushSubscription();
+  if (!sub) {
+    return {
+      ok: false,
+      error: lastWebPushError || 'Could not subscribe device for mobile push.',
+    };
+  }
+
+  try {
+    const res = await fetch('/api/push/test', {
+      method: 'POST',
+      headers: {'Content-Type': 'application/json'},
+      body: JSON.stringify({
+        subscription: sub.toJSON(),
+        delaySeconds: options?.delaySeconds ?? 0,
+        slot: options?.slot ?? 'PRIMARY',
+      }),
+    });
+    const data = (await res.json().catch(() => ({}))) as {
+      ok?: boolean;
+      scheduled?: boolean;
+      delaySeconds?: number;
+      error?: string;
+    };
+    if (!res.ok || !data.ok) {
+      return {ok: false, error: data.error || 'Push server failed to deliver notification.'};
+    }
+    return {
+      ok: true,
+      scheduled: data.scheduled,
+      delaySeconds: data.delaySeconds,
+    };
+  } catch (err) {
+    return {
+      ok: false,
+      error: err instanceof Error ? err.message : 'Network error sending mobile push.',
+    };
+  }
+}
+
+export async function fetchAdminPushStats(idToken: string): Promise<{totalSubscribers: number} | null> {
+  try {
+    const res = await fetch('/api/push/stats', {
+      headers: {Authorization: `Bearer ${idToken}`},
+    });
+    if (!res.ok) return null;
+    return (await res.json()) as {totalSubscribers: number};
+  } catch {
+    return null;
+  }
+}
+
+export async function sendAdminMobilePushBroadcast(
+  idToken: string,
+  payload: {title: string; body: string; tab?: AppTab},
+): Promise<{ok: boolean; sentCount?: number; totalSubscribers?: number; error?: string}> {
+  try {
+    const res = await fetch('/api/push/admin-broadcast', {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${idToken}`,
+      },
+      body: JSON.stringify(payload),
+    });
+    const data = (await res.json().catch(() => ({}))) as {
+      ok?: boolean;
+      sentCount?: number;
+      totalSubscribers?: number;
+      error?: string;
+    };
+    if (!res.ok || !data.ok) {
+      return {ok: false, error: data.error || 'Failed to broadcast mobile push.'};
+    }
+    return {
+      ok: true,
+      sentCount: data.sentCount ?? 0,
+      totalSubscribers: data.totalSubscribers ?? 0,
+    };
+  } catch (err) {
+    return {
+      ok: false,
+      error: err instanceof Error ? err.message : 'Network error during mobile push broadcast.',
+    };
+  }
+}
 
 const IDB_NAME = 'speakmate-notifications-db';
 const IDB_STORE = 'schedule';
@@ -451,6 +803,7 @@ function syncSettingsWithServiceWorker(settings: ReminderSettings): void {
       // Ignore postMessage failure
     }
   }
+  scheduleDebouncedPushSync(settings);
 }
 
 export function getReminderSettings(): ReminderSettings {
@@ -818,6 +1171,7 @@ export function recordDailyPracticeCompleted(activitySummary?: string): void {
     practicedTodayDate: todayKey,
     snoozeUntil: null,
   });
+  void markPracticedOnPushServer(todayKey);
 
   if (firstToday && activitySummary) {
     pushInAppNotification({
@@ -917,6 +1271,9 @@ export async function ensureServiceWorkerRegistered(): Promise<ServiceWorkerRegi
       }
     }
     syncSettingsWithServiceWorker(getReminderSettings());
+    if (getNotificationPermissionStatus() === 'granted') {
+      void syncWebPushSubscription();
+    }
     return activeReg || null;
   } catch {
     return null;
@@ -925,11 +1282,19 @@ export async function ensureServiceWorkerRegistered(): Promise<ServiceWorkerRegi
 
 export async function requestNotificationPermission(): Promise<NotificationPermissionState> {
   if (typeof window === 'undefined' || !('Notification' in window)) {
+    setWebPushStatus('unsupported');
     return 'unsupported';
   }
   try {
     const result = await window.Notification.requestPermission();
     await ensureServiceWorkerRegistered();
+    if (result === 'granted') {
+      await syncWebPushSubscription();
+    } else if (result === 'denied') {
+      setWebPushStatus('blocked');
+    } else {
+      setWebPushStatus('prompt');
+    }
     window.dispatchEvent(new CustomEvent(PERMISSION_CHANGED_EVENT, {detail: result}));
     return result;
   } catch {
@@ -1310,6 +1675,27 @@ export function startDailyReminderScheduler(options?: {
       dispatchOpenTargetFromNotification({tab: 'TUTOR'});
     } else if (msg.type === 'REMINDER_SNOOZED' && typeof msg.snoozeUntil === 'number') {
       saveReminderSettings({snoozeUntil: msg.snoozeUntil});
+    } else if (msg.type === 'PUSH_RECEIVED_BROADCAST' && msg.payload) {
+      const p = msg.payload as {
+        title?: string;
+        body?: string;
+        category?: NotificationCategory;
+        tab?: AppTab;
+        practiceModule?: PracticeModule;
+        actionLabel?: string;
+      };
+      if (p.title && p.body) {
+        pushInAppNotification({
+          category: p.category || 'DAILY_PRACTICE',
+          title: p.title,
+          body: p.body,
+          action: {
+            tab: p.tab || 'TUTOR',
+            practiceModule: p.practiceModule,
+            label: p.actionLabel || 'Open SpeakMate',
+          },
+        });
+      }
     }
   };
   if ('serviceWorker' in navigator) {

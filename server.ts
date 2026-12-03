@@ -7,6 +7,7 @@ import fs from 'fs';
 import http from 'http';
 import path from 'path';
 import {createServer as createViteServer} from 'vite';
+import {registerWebPushRoutes, startWebPushScheduler} from './src/server/webPushEngine.ts';
 
 const PORT = Number(process.env.PORT || 3000);
 
@@ -452,6 +453,9 @@ async function startServer() {
       geminiConfigured: Boolean((process.env.GEMINI_API_KEY || '').trim()),
     });
   });
+
+  // Real Mobile & Desktop Notification Bar Web Push Engine (VAPID)
+  registerWebPushRoutes(app, getAdminAuth, 'isngaming039@gmail.com');
 
   // 1. AI English Speaking Tutor (Fast or Deep Coaching + Bilingual Grammar + Idiom & Pronunciation Tips)
   app.post('/api/ai/tutor', attachOptionalFirebaseUser, rateLimitAi, async (req, res) => {
@@ -1412,6 +1416,7 @@ async function startServer() {
   }
 
   const server = http.createServer(app);
+  startWebPushScheduler();
   server.listen(PORT, '0.0.0.0', () => {
     console.log(`SpeakMate AI Server listening on http://localhost:${PORT}`);
   });

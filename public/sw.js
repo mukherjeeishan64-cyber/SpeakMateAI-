@@ -1,4 +1,4 @@
-const CACHE_NAME = 'speakmate-shell-v7';
+const CACHE_NAME = 'speakmate-shell-v8';
 const PRECACHE_URLS = [
   '/manifest.webmanifest',
   '/pwa-192x192.png',
@@ -294,7 +294,11 @@ self.addEventListener('push', (event) => {
   let payload = {
     title: 'SpeakMate AI',
     body: 'Time for 5 minutes of English speaking practice!',
+    tag: 'speakmate-push',
+    category: 'DAILY_PRACTICE',
     tab: 'TUTOR',
+    practiceModule: undefined,
+    actionLabel: 'Start Speaking',
   };
   try {
     if (event.data) {
@@ -304,13 +308,24 @@ self.addEventListener('push', (event) => {
     const text = event.data ? event.data.text() : '';
     if (text) payload.body = text;
   }
+
   event.waitUntil(
-    showNativeReminderNotification(payload.title, payload.body, {
-      tag: payload.tag || 'speakmate-push',
-      tab: payload.tab || 'TUTOR',
-      practiceModule: payload.practiceModule,
-      actionLabel: payload.actionLabel || 'Open App',
-    }),
+    (async () => {
+      await showNativeReminderNotification(payload.title, payload.body, {
+        tag: payload.tag || 'speakmate-push',
+        tab: payload.tab || 'TUTOR',
+        practiceModule: payload.practiceModule,
+        actionLabel: payload.actionLabel || 'Open App',
+      });
+
+      const clients = await self.clients.matchAll({type: 'window', includeUncontrolled: true});
+      for (const client of clients) {
+        client.postMessage({
+          type: 'PUSH_RECEIVED_BROADCAST',
+          payload,
+        });
+      }
+    })(),
   );
 });
 

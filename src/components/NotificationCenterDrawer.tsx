@@ -219,17 +219,17 @@ export const NotificationCenterDrawer: React.FC<NotificationCenterDrawerProps> =
             <div className="min-w-0">
               <div className="text-xs font-bold text-slate-900 dark:text-white">
                 {inIframe
-                  ? 'Open Full Tab for Push Alerts'
+                  ? 'Open Full Tab for Mobile Bar Alerts'
                   : permission === 'denied'
                     ? 'System Alerts Blocked'
-                    : 'Turn On Daily Push Alerts'}
+                    : 'Enable Mobile Notification Bar'}
               </div>
               <p className="text-[11px] text-slate-600 dark:text-slate-300 mt-0.5 leading-snug">
                 {inIframe
-                  ? 'Browser preview frames restrict OS prompts. Open in a full tab to receive lock-screen reminders.'
+                  ? 'Browser preview frames restrict OS prompts. Open in a full tab to receive mobile notification bar alerts.'
                   : permission === 'denied'
-                    ? 'Allow notifications from the site icon in your browser bar for daily streak reminders.'
-                    : 'Get lock-screen streak savers & daily practice alerts even when the app is closed.'}
+                    ? 'Allow notifications from the site icon in your browser bar for daily mobile bar reminders.'
+                    : 'Receive alerts directly in your mobile notification bar & lock screen even when the app is closed.'}
               </p>
             </div>
             {inIframe && typeof window !== 'undefined' ? (

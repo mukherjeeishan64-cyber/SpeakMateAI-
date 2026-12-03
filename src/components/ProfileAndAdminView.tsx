@@ -11,6 +11,7 @@ import {
   RefreshCw,
   Search,
   Shield,
+  Smartphone,
   Sun,
   Trash2,
   User as UserIcon,
@@ -32,6 +33,10 @@ import {
 import {OperationType, db, handleFirestoreError} from '../firebase.ts';
 import {useAuth} from '../contexts/AuthContext.tsx';
 import {DailyReminderCard} from './DailyReminderCard.tsx';
+import {
+  fetchAdminPushStats,
+  sendAdminMobilePushBroadcast,
+} from '../services/localNotificationService.ts';
 import {LEARNING_LEVEL_META} from '../shared/curriculumData.ts';
 import {SUPPORTED_LANGUAGES} from '../shared/languages.ts';
 import {deriveNumericPlayerUid} from '../shared/playerUid.ts';
@@ -151,6 +156,9 @@ export const ProfileAndAdminView: React.FC<ProfileAndAdminViewProps> = ({
 
   const [noteTitle, setNoteTitle] = useState('');
   const [noteBody, setNoteBody] = useState('');
+  const [alsoPushMobileBar, setAlsoPushMobileBar] = useState(true);
+  const [pushSubscribersCount, setPushSubscribersCount] = useState<number | null>(null);
+  const [sendingAnnouncement, setSendingAnnouncement] = useState(false);
 
   useEffect(() => {
     if (profile) {
@@ -163,7 +171,18 @@ export const ProfileAndAdminView: React.FC<ProfileAndAdminViewProps> = ({
     if (!canAccessAdmin) {
       setAdminUsers([]);
       setAdminSubReqs([]);
+      setPushSubscribersCount(null);
       return;
+    }
+
+    if (user) {
+      void user
+        .getIdToken()
+        .then((token) => fetchAdminPushStats(token))
+        .then((stats) => {
+          if (stats) setPushSubscribersCount(stats.totalSubscribers);
+        })
+        .catch(() => undefined);
     }
 
     const unsubUsers = onSnapshot(
@@ -1322,25 +1341,58 @@ export const ProfileAndAdminView: React.FC<ProfileAndAdminViewProps> = ({
             <form
               onSubmit={async (e) => {
                 e.preventDefault();
+                if (sendingAnnouncement) return;
+                setSendingAnnouncement(true);
                 try {
+                  const cleanTitle = noteTitle.trim().slice(0, 80);
+                  const cleanBody = noteBody.trim().slice(0, 240);
                   const noteId = `note_${Date.now()}`;
                   await setDoc(doc(db, 'announcements', noteId), {
                     noteId,
-                    title: noteTitle.trim().slice(0, 80),
-                    body: noteBody.trim().slice(0, 240),
+                    title: cleanTitle,
+                    body: cleanBody,
                     active: true,
                     createdAt: serverTimestamp(),
                   });
+
+                  let pushSummary = '';
+                  if (alsoPushMobileBar && user) {
+                    const token = await user.getIdToken();
+                    const pushRes = await sendAdminMobilePushBroadcast(token, {
+                      title: cleanTitle,
+                      body: cleanBody,
+                      tab: 'HOME',
+                    });
+                    if (pushRes.ok) {
+                      if (typeof pushRes.totalSubscribers === 'number') {
+                        setPushSubscribersCount(pushRes.totalSubscribers);
+                      }
+                      pushSummary = ` · Pushed to ${pushRes.sentCount ?? 0} mobile device(s).`;
+                    } else if (pushRes.error) {
+                      pushSummary = ` · Mobile push: ${pushRes.error}`;
+                    }
+                  }
+
                   setNoteTitle('');
                   setNoteBody('');
-                  onToast('Published learner announcement.');
+                  onToast(`Published announcement${pushSummary}`);
                 } catch (err) {
                   onToast(err instanceof Error ? err.message : 'Could not post announcement.');
+                } finally {
+                  setSendingAnnouncement(false);
                 }
               }}
               className="rounded-xl border border-slate-200 dark:border-slate-800 p-4 space-y-2.5"
             >
-              <h3 className="text-sm font-bold text-slate-900 dark:text-white">Post Announcement</h3>
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <h3 className="text-sm font-bold text-slate-900 dark:text-white">Post Announcement</h3>
+                {pushSubscribersCount !== null && (
+                  <span className="text-[11px] font-semibold text-teal-600 dark:text-teal-400 flex items-center gap-1 tabular-nums">
+                    <Smartphone className="w-3.5 h-3.5" />
+                    {pushSubscribersCount} Mobile Push Device{pushSubscribersCount === 1 ? '' : 's'}
+                  </span>
+                )}
+              </div>
               <input
                 required
                 minLength={2}
@@ -1358,11 +1410,21 @@ export const ProfileAndAdminView: React.FC<ProfileAndAdminViewProps> = ({
                 placeholder="Message to learners"
                 className="w-full p-3 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-300 dark:border-slate-700 text-xs"
               />
+              <label className="flex items-center gap-2 text-xs text-slate-600 dark:text-slate-300 cursor-pointer select-none">
+                <input
+                  type="checkbox"
+                  checked={alsoPushMobileBar}
+                  onChange={(e) => setAlsoPushMobileBar(e.target.checked)}
+                  className="rounded border-slate-300 dark:border-slate-700 accent-indigo-600 w-4 h-4"
+                />
+                <span>Also push to all users&apos; mobile notification bars</span>
+              </label>
               <button
                 type="submit"
-                className="min-h-[38px] px-4 rounded-xl bg-indigo-600 text-white text-xs font-semibold cursor-pointer"
+                disabled={sendingAnnouncement}
+                className="min-h-[38px] px-4 rounded-xl bg-indigo-600 hover:bg-indigo-500 disabled:opacity-60 text-white text-xs font-semibold cursor-pointer"
               >
-                Send Notification
+                {sendingAnnouncement ? 'Sending...' : 'Send Notification'}
               </button>
             </form>
           </div>

@@ -10,7 +10,9 @@ import {
   Moon,
   Send,
   ShieldAlert,
+  Smartphone,
   Sparkles,
+  Timer,
   Volume2,
   VolumeX,
 } from 'lucide-react';
@@ -21,17 +23,23 @@ import {
   NotificationPermissionState,
   ReminderSettings,
   WEEKDAYS,
+  WebPushStatus,
   buildSmartReminderCopy,
   formatNextReminderSummary,
   formatTime12h,
   getNotificationPermissionStatus,
   getReminderSettings,
+  getWebPushStatus,
+  isIosSafariNotStandalone,
   isPracticedToday,
   isRunningInEmbeddedFrame,
   requestNotificationPermission,
   saveReminderSettings,
+  sendRealMobilePushTest,
   subscribeNotificationPermission,
   subscribeReminderSettings,
+  subscribeWebPushStatus,
+  syncWebPushSubscription,
   triggerPracticeNotification,
 } from '../services/localNotificationService.ts';
 
@@ -62,10 +70,15 @@ export const DailyReminderCard: React.FC<DailyReminderCardProps> = ({onToast}) =
   const [permission, setPermission] = useState<NotificationPermissionState>(() =>
     getNotificationPermissionStatus(),
   );
+  const [webPush, setWebPush] = useState<{status: WebPushStatus; error: string}>(() =>
+    getWebPushStatus(),
+  );
   const [messageDraft, setMessageDraft] = useState(settings.customMessage);
   const [nowTick, setNowTick] = useState(() => new Date());
   const [sendingNow, setSendingNow] = useState(false);
+  const [countdownSec, setCountdownSec] = useState<number | null>(null);
   const inIframe = isRunningInEmbeddedFrame();
+  const iosNeedsHomeScreen = isIosSafariNotStandalone();
   const practicedToday = isPracticedToday(settings, nowTick);
 
   useEffect(() => {
@@ -76,6 +89,12 @@ export const DailyReminderCard: React.FC<DailyReminderCardProps> = ({onToast}) =
     const unsubPerm = subscribeNotificationPermission((status) => {
       setPermission(status);
     });
+    const unsubPush = subscribeWebPushStatus((info) => {
+      setWebPush(info);
+    });
+    if (getNotificationPermissionStatus() === 'granted') {
+      void syncWebPushSubscription();
+    }
     const timer = window.setInterval(() => {
       setNowTick(new Date());
       setPermission(getNotificationPermissionStatus());
@@ -83,9 +102,22 @@ export const DailyReminderCard: React.FC<DailyReminderCardProps> = ({onToast}) =
     return () => {
       unsub();
       unsubPerm();
+      unsubPush();
       window.clearInterval(timer);
     };
   }, []);
+
+  useEffect(() => {
+    if (countdownSec === null) return;
+    if (countdownSec <= 0) {
+      setCountdownSec(null);
+      return;
+    }
+    const id = window.setTimeout(() => {
+      setCountdownSec((prev) => (prev !== null && prev > 1 ? prev - 1 : null));
+    }, 1000);
+    return () => window.clearTimeout(id);
+  }, [countdownSec]);
 
   const syncToAccount = (next: ReminderSettings) => {
     if (user && user.emailVerified && profile && profile.accountStatus !== 'BANNED') {
@@ -171,7 +203,10 @@ export const DailyReminderCard: React.FC<DailyReminderCardProps> = ({onToast}) =
     onToast('Reminder note saved.');
   };
 
-  const handleTestNotification = async (slot: 'PRIMARY' | 'STREAK_SAVER') => {
+  const handleTestNotification = async (
+    slot: 'PRIMARY' | 'STREAK_SAVER',
+    delaySeconds: number = 0,
+  ) => {
     if (sendingNow) return;
     setSendingNow(true);
     try {
@@ -179,6 +214,25 @@ export const DailyReminderCard: React.FC<DailyReminderCardProps> = ({onToast}) =
         const res = await requestNotificationPermission();
         setPermission(res);
       }
+
+      const pushResult = await sendRealMobilePushTest({delaySeconds, slot});
+      if (pushResult.ok) {
+        if (delaySeconds > 0) {
+          setCountdownSec(delaySeconds);
+          onToast(
+            `Minimize or lock your phone now! Push arriving in your mobile notification bar in ${delaySeconds}s.`,
+          );
+        } else {
+          onToast('Real push alert sent to your mobile notification bar!');
+        }
+        return;
+      }
+
+      if (delaySeconds > 0) {
+        onToast(pushResult.error || 'Could not schedule background mobile push.');
+        return;
+      }
+
       const copy = buildSmartReminderCopy(slot, settings);
       const {osShown} = await triggerPracticeNotification({
         title: copy.title,
@@ -190,8 +244,8 @@ export const DailyReminderCard: React.FC<DailyReminderCardProps> = ({onToast}) =
       });
       onToast(
         osShown
-          ? 'System push alert + notification center entry delivered!'
-          : 'Alert delivered to your Notification Center & banner.',
+          ? 'System notification bar alert delivered!'
+          : pushResult.error || 'Alert delivered to your Notification Center.',
       );
     } finally {
       setSendingNow(false);
@@ -586,79 +640,133 @@ export const DailyReminderCard: React.FC<DailyReminderCardProps> = ({onToast}) =
         </div>
       </div>
 
-      {/* OS Push Status & Test Lab */}
-      <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950 p-3.5 flex flex-wrap items-center justify-between gap-3">
-        <div className="flex items-center gap-2.5 text-xs">
-          {permission === 'granted' ? (
-            <>
-              <CheckCircle2 className="w-4 h-4 text-emerald-500 shrink-0" />
-              <span className="text-slate-700 dark:text-slate-200 font-medium">
-                OS lock-screen push, app icon badge &amp; background worker triggers enabled
-              </span>
-            </>
-          ) : permission === 'denied' || inIframe ? (
-            <>
-              <ShieldAlert className="w-4 h-4 text-amber-500 shrink-0" />
-              <span className="text-slate-600 dark:text-slate-300">
-                {inIframe
-                  ? 'Embedded preview restricts OS notifications — open in a full tab for lock-screen alerts'
-                  : 'Notifications blocked in browser settings — allow notifications from your address bar'}
-              </span>
-            </>
-          ) : permission === 'unsupported' ? (
-            <>
-              <Bell className="w-4 h-4 text-teal-500 shrink-0" />
-              <span className="text-slate-600 dark:text-slate-300">
-                In-App Notification Center &amp; sound chime active on this browser
-              </span>
-            </>
-          ) : (
-            <>
-              <Bell className="w-4 h-4 text-amber-500 shrink-0" />
-              <span className="text-slate-700 dark:text-slate-200">
-                Allow notifications to receive background streak savers &amp; daily alerts
-              </span>
-            </>
-          )}
+      {/* Mobile OS Notification Bar & Push Gateway */}
+      <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950 p-4 space-y-3">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div className="flex items-start gap-2.5 text-xs min-w-0 flex-1">
+            {iosNeedsHomeScreen ? (
+              <>
+                <Smartphone className="w-4 h-4 text-sky-500 shrink-0 mt-0.5" />
+                <span className="text-slate-700 dark:text-slate-200 leading-snug">
+                  On iPhone/iPad: tap <strong>Share -&gt; Add to Home Screen</strong>, then open SpeakMate from your Home Screen to enable lock-screen &amp; notification bar alerts.
+                </span>
+              </>
+            ) : permission === 'granted' && webPush.status === 'connected' ? (
+              <>
+                <CheckCircle2 className="w-4 h-4 text-emerald-500 shrink-0 mt-0.5" />
+                <span className="text-slate-700 dark:text-slate-200 font-medium leading-snug">
+                  Mobile Notification Bar connected — real push alerts arrive on your phone lock screen even when the app is closed.
+                </span>
+              </>
+            ) : permission === 'granted' && webPush.status === 'error' ? (
+              <>
+                <ShieldAlert className="w-4 h-4 text-amber-500 shrink-0 mt-0.5" />
+                <span className="text-slate-600 dark:text-slate-300 leading-snug">
+                  System alerts enabled, reconnecting push gateway ({webPush.error || 'offline'}).
+                </span>
+              </>
+            ) : permission === 'granted' ? (
+              <>
+                <Smartphone className="w-4 h-4 text-teal-500 shrink-0 mt-0.5" />
+                <span className="text-slate-700 dark:text-slate-200 font-medium leading-snug">
+                  {webPush.status === 'subscribing'
+                    ? 'Connecting device to Mobile Push Gateway...'
+                    : 'System notification permission granted — tap Sync or Test below.'}
+                </span>
+              </>
+            ) : permission === 'denied' || inIframe ? (
+              <>
+                <ShieldAlert className="w-4 h-4 text-amber-500 shrink-0 mt-0.5" />
+                <span className="text-slate-600 dark:text-slate-300 leading-snug">
+                  {inIframe
+                    ? 'Embedded preview restricts OS prompts — open in a full browser tab to enable mobile notification bar alerts.'
+                    : 'Notifications blocked in browser settings — allow notifications from your address bar.'}
+                </span>
+              </>
+            ) : permission === 'unsupported' ? (
+              <>
+                <Bell className="w-4 h-4 text-teal-500 shrink-0 mt-0.5" />
+                <span className="text-slate-600 dark:text-slate-300 leading-snug">
+                  Use Chrome, Edge, or Android/iOS Home Screen app for mobile notification bar push alerts.
+                </span>
+              </>
+            ) : (
+              <>
+                <Smartphone className="w-4 h-4 text-amber-500 shrink-0 mt-0.5" />
+                <span className="text-slate-700 dark:text-slate-200 leading-snug">
+                  Enable mobile notification bar alerts to get daily speaking reminders even when your phone screen is off.
+                </span>
+              </>
+            )}
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2">
+            {inIframe && permission !== 'granted' && typeof window !== 'undefined' && (
+              <a
+                href={window.location.href}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="min-h-[40px] px-3.5 rounded-xl bg-amber-500 hover:bg-amber-400 text-slate-950 text-xs font-bold inline-flex items-center gap-1.5"
+              >
+                <ExternalLink className="w-3.5 h-3.5" /> Open Full Tab
+              </a>
+            )}
+            {!inIframe && permission === 'default' && (
+              <button
+                type="button"
+                onClick={() => void handleRequestPermission()}
+                className="min-h-[40px] px-3.5 rounded-xl bg-amber-500 hover:bg-amber-400 text-slate-950 text-xs font-bold cursor-pointer flex items-center gap-1.5"
+              >
+                <Smartphone className="w-3.5 h-3.5" />
+                Enable Mobile Notification Bar
+              </button>
+            )}
+            {permission === 'granted' && webPush.status !== 'connected' && (
+              <button
+                type="button"
+                onClick={() => void syncWebPushSubscription()}
+                className="min-h-[40px] px-3 rounded-xl border border-teal-500/40 text-teal-700 dark:text-teal-300 hover:bg-teal-500/10 text-xs font-semibold cursor-pointer"
+              >
+                Connect Push Gateway
+              </button>
+            )}
+          </div>
         </div>
 
-        <div className="flex flex-wrap items-center gap-2">
-          {inIframe && permission !== 'granted' && typeof window !== 'undefined' && (
-            <a
-              href={window.location.href}
-              target="_blank"
-              rel="noopener noreferrer"
-              className="min-h-[38px] px-3.5 rounded-xl bg-amber-500 hover:bg-amber-400 text-slate-950 text-xs font-bold inline-flex items-center gap-1.5"
-            >
-              <ExternalLink className="w-3.5 h-3.5" /> Open Full Tab
-            </a>
-          )}
-          {!inIframe && permission === 'default' && (
+        <div className="flex flex-wrap items-center justify-between gap-2 pt-3 border-t border-slate-200/80 dark:border-slate-800/80">
+          <span className="text-[11px] text-slate-500 dark:text-slate-400">
+            {countdownSec !== null
+              ? `Sending real mobile bar push in ${countdownSec}s — minimize or lock screen now!`
+              : 'Test real mobile OS notification bar delivery:'}
+          </span>
+          <div className="flex flex-wrap items-center gap-2">
             <button
               type="button"
-              onClick={() => void handleRequestPermission()}
-              className="min-h-[38px] px-3.5 rounded-xl bg-amber-500 hover:bg-amber-400 text-slate-950 text-xs font-bold cursor-pointer"
+              disabled={sendingNow || countdownSec !== null}
+              onClick={() => void handleTestNotification('STREAK_SAVER', 0)}
+              className="min-h-[40px] px-3 rounded-xl border border-amber-500/40 text-amber-700 dark:text-amber-300 hover:bg-amber-500/10 disabled:opacity-60 text-xs font-semibold flex items-center gap-1.5 cursor-pointer"
             >
-              Allow System Alerts
+              <Flame className="w-3.5 h-3.5" /> Test Streak Alert
             </button>
-          )}
-          <button
-            type="button"
-            disabled={sendingNow}
-            onClick={() => void handleTestNotification('STREAK_SAVER')}
-            className="min-h-[38px] px-3 rounded-xl border border-amber-500/40 text-amber-700 dark:text-amber-300 hover:bg-amber-500/10 disabled:opacity-60 text-xs font-semibold flex items-center gap-1.5 cursor-pointer"
-          >
-            <Flame className="w-3.5 h-3.5" /> Test Streak Alert
-          </button>
-          <button
-            type="button"
-            disabled={sendingNow}
-            onClick={() => void handleTestNotification('PRIMARY')}
-            className="min-h-[38px] px-3.5 rounded-xl bg-slate-900 dark:bg-teal-600 hover:opacity-90 disabled:opacity-60 text-white text-xs font-semibold flex items-center gap-1.5 cursor-pointer"
-          >
-            <Send className="w-3.5 h-3.5" />
-            {sendingNow ? 'Sending...' : 'Notify Now'}
-          </button>
+            <button
+              type="button"
+              disabled={sendingNow || countdownSec !== null}
+              onClick={() => void handleTestNotification('PRIMARY', 5)}
+              className="min-h-[40px] px-3.5 rounded-xl border border-indigo-500/40 text-indigo-700 dark:text-indigo-300 hover:bg-indigo-500/10 disabled:opacity-60 text-xs font-semibold flex items-center gap-1.5 cursor-pointer"
+            >
+              <Timer className="w-3.5 h-3.5" />
+              {countdownSec !== null ? `Minimize App (${countdownSec}s)` : '5s Test (Close App)'}
+            </button>
+            <button
+              type="button"
+              disabled={sendingNow}
+              onClick={() => void handleTestNotification('PRIMARY', 0)}
+              className="min-h-[40px] px-3.5 rounded-xl bg-slate-900 dark:bg-teal-600 hover:opacity-90 disabled:opacity-60 text-white text-xs font-semibold flex items-center gap-1.5 cursor-pointer"
+            >
+              <Send className="w-3.5 h-3.5" />
+              {sendingNow ? 'Sending...' : 'Notify Mobile Bar'}
+            </button>
+          </div>
         </div>
       </div>
     </section>
