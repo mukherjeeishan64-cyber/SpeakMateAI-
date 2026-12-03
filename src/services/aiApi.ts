@@ -14,6 +14,33 @@ import {
   VoiceGender,
 } from '../shared/speakmateTypes.ts';
 
+const DEFAULT_REMOTE_API_ORIGIN = 'https://speakmateai-1-wskw.onrender.com';
+
+export function resolveApiUrl(apiPath: string): string {
+  if (/^https?:\/\//i.test(apiPath)) return apiPath;
+  const normalizedPath = apiPath.startsWith('/') ? apiPath : `/${apiPath}`;
+  if (typeof window === 'undefined') return normalizedPath;
+
+  const envBase = String(import.meta.env.VITE_API_BASE_URL || '')
+    .trim()
+    .replace(/\/+$/, '');
+  if (envBase) return `${envBase}${normalizedPath}`;
+
+  const proto = window.location.protocol;
+  const host = window.location.hostname;
+  const port = window.location.port;
+
+  // Local bundled Android wrappers (Capacitor, Cordova, file://, appassets) do not host /api/* locally
+  const isBundledNativeOrigin =
+    proto === 'file:' ||
+    proto === 'capacitor:' ||
+    proto === 'ionic:' ||
+    host === 'appassets.androidplatform.net' ||
+    ((host === 'localhost' || host === '127.0.0.1') && !port);
+
+  return isBundledNativeOrigin ? `${DEFAULT_REMOTE_API_ORIGIN}${normalizedPath}` : normalizedPath;
+}
+
 async function authHeaders(): Promise<Record<string, string>> {
   const headers: Record<string, string> = {'Content-Type': 'application/json'};
   const user = auth.currentUser;
@@ -28,32 +55,68 @@ async function authHeaders(): Promise<Record<string, string>> {
   return headers;
 }
 
+function formatClientFetchError(err: unknown): Error {
+  if (err instanceof Error) {
+    if (err.name === 'AbortError' || /abort/i.test(err.message)) {
+      return new Error(
+        'AI server took too long to respond (if hosted on Render free tier, it may be waking up). Please tap Retry in a few seconds.',
+      );
+    }
+    if (/failed to fetch|networkerror|load failed/i.test(err.message)) {
+      return new Error(
+        'Cannot reach the SpeakMate AI server. Check your mobile internet connection or verify backend URL.',
+      );
+    }
+    return err;
+  }
+  return new Error(String(err || 'AI request failed.'));
+}
+
 async function postJson<T>(
   url: string,
   body: unknown,
-  timeoutMs = 22000,
+  timeoutMs = 30000,
   retryOnBusy = true,
 ): Promise<T> {
+  const resolvedUrl = resolveApiUrl(url);
   const maxAttempts = retryOnBusy ? 2 : 1;
   for (let attempt = 0; attempt < maxAttempts; attempt++) {
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), timeoutMs);
     try {
-      const res = await fetch(url, {
+      const res = await fetch(resolvedUrl, {
         method: 'POST',
         headers: await authHeaders(),
         body: JSON.stringify(body),
         signal: controller.signal,
       });
-      const data = await res.json().catch(() => ({}));
+      const contentType = res.headers.get('content-type') || '';
+      const data = contentType.includes('application/json')
+        ? await res.json().catch(() => ({}))
+        : {};
       if (!res.ok) {
         if (retryOnBusy && attempt === 0 && (res.status === 429 || res.status === 503)) {
           await new Promise((r) => setTimeout(r, 1500));
           continue;
         }
-        throw new Error(String((data as {error?: string}).error || `Server error (${res.status})`));
+        const serverErr = (data as {error?: string}).error;
+        if (serverErr) throw new Error(String(serverErr));
+        if (res.status === 404) {
+          throw new Error(
+            'AI API endpoint returned 404. Make sure the Android app points to the live Node server URL rather than static HTML.',
+          );
+        }
+        throw new Error(`AI server error (${res.status}). Please try again.`);
+      }
+      if (!contentType.includes('application/json')) {
+        throw new Error('Unexpected non-JSON response from AI server. Verify the backend server is running.');
       }
       return data as T;
+    } catch (err) {
+      if (retryOnBusy && attempt === 0 && err instanceof Error && err.name === 'AbortError') {
+        continue;
+      }
+      throw formatClientFetchError(err);
     } finally {
       clearTimeout(timer);
     }
@@ -86,7 +149,7 @@ export function askAiTutor(params: {
   speedMode?: TutorSpeedMode;
   knowledgeMode?: TutorKnowledgeMode;
 }): Promise<TutorApiReply> {
-  return postJson<TutorApiReply>('/api/ai/tutor', params, params.speedMode === 'FAST' ? 14000 : 22000);
+  return postJson<TutorApiReply>('/api/ai/tutor', params, params.speedMode === 'FAST' ? 28000 : 38000);
 }
 
 export async function streamAiTutor(params: {
@@ -102,15 +165,19 @@ export async function streamAiTutor(params: {
 }): Promise<TutorApiReply> {
   const {onPartialReply, ...bodyPayload} = params;
   const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), params.speedMode === 'FAST' ? 18000 : 28000);
+  const timer = setTimeout(() => controller.abort(), params.speedMode === 'FAST' ? 28000 : 38000);
   try {
-    const res = await fetch('/api/ai/tutor-stream', {
+    const res = await fetch(resolveApiUrl('/api/ai/tutor-stream'), {
       method: 'POST',
       headers: await authHeaders(),
       body: JSON.stringify(bodyPayload),
       signal: controller.signal,
     });
     if (!res.ok || !res.body) {
+      if (!res.ok && (res.status === 403 || res.status === 429 || res.status === 503)) {
+        const errData = (await res.json().catch(() => ({}))) as {error?: string};
+        if (errData.error) throw new Error(errData.error);
+      }
       return askAiTutor(bodyPayload);
     }
 
@@ -154,6 +221,22 @@ export async function streamAiTutor(params: {
     if (finalPayload) return finalPayload;
     if (streamError) throw new Error(streamError);
     return askAiTutor(bodyPayload);
+  } catch (err) {
+    // Only fall back to non-streaming /api/ai/tutor if streaming transport failed (e.g. Android WebView stream issue), never mask config/quota errors
+    const msg = err instanceof Error ? err.message : '';
+    if (
+      msg.includes('GEMINI_API_KEY') ||
+      msg.includes('quota') ||
+      msg.includes('authorization failed') ||
+      msg.includes('404')
+    ) {
+      throw err;
+    }
+    try {
+      return await askAiTutor(bodyPayload);
+    } catch (fallbackErr) {
+      throw formatClientFetchError(fallbackErr);
+    }
   } finally {
     clearTimeout(timer);
   }
@@ -171,11 +254,11 @@ export function askAiVoiceTurn(params: {
   speedMode?: TutorSpeedMode;
   knowledgeMode?: TutorKnowledgeMode;
 }): Promise<VoiceTurnReply> {
-  return postJson<VoiceTurnReply>('/api/ai/voice-turn', params, 24000);
+  return postJson<VoiceTurnReply>('/api/ai/voice-turn', params, 36000);
 }
 
 export function transcribeAudioClip(audioBase64: string, mimeType: string): Promise<{text: string}> {
-  return postJson<{text: string}>('/api/ai/transcribe', {audioBase64, mimeType});
+  return postJson<{text: string}>('/api/ai/transcribe', {audioBase64, mimeType}, 30000);
 }
 
 export function synthesizeTutorSpeech(params: {
@@ -183,7 +266,7 @@ export function synthesizeTutorSpeech(params: {
   voiceGender: VoiceGender;
   persona: TutorPersona;
 }): Promise<{audioBase64: string; mimeType: string; voiceName: string}> {
-  return postJson('/api/ai/tts', params, 6500, false);
+  return postJson('/api/ai/tts', params, 8000, false);
 }
 
 export function checkGrammarWithAi(params: {
@@ -193,7 +276,7 @@ export function checkGrammarWithAi(params: {
   fallbackText?: string;
   explainLanguage: ExplainLanguage;
 }): Promise<GrammarCheckResponse> {
-  return postJson<GrammarCheckResponse>('/api/ai/grammar-check', params, 22000);
+  return postJson<GrammarCheckResponse>('/api/ai/grammar-check', params, 30000);
 }
 
 export function analyzePronunciationWithAi(params: {
@@ -203,11 +286,11 @@ export function analyzePronunciationWithAi(params: {
   mimeType?: string;
   explainLanguage: ExplainLanguage;
 }): Promise<PronunciationFeedbackResponse> {
-  return postJson<PronunciationFeedbackResponse>('/api/ai/pronunciation-feedback', params, 24000);
+  return postJson<PronunciationFeedbackResponse>('/api/ai/pronunciation-feedback', params, 32000);
 }
 
 export function lookupVocabularyWithAi(word: string): Promise<Omit<VocabItem, 'id' | 'level'>> {
-  return postJson('/api/ai/vocabulary-enrich', {word});
+  return postJson('/api/ai/vocabulary-enrich', {word}, 24000);
 }
 
 export function translateNativeToEnglish(params: {
@@ -217,7 +300,7 @@ export function translateNativeToEnglish(params: {
   fallbackText?: string;
   nativeLanguage: ExplainLanguage;
 }): Promise<NativeBridgeResponse> {
-  return postJson<NativeBridgeResponse>('/api/ai/native-bridge', params, 18000);
+  return postJson<NativeBridgeResponse>('/api/ai/native-bridge', params, 28000);
 }
 
 export function analyzeFluencyXray(params: {
@@ -228,7 +311,7 @@ export function analyzeFluencyXray(params: {
   explainLanguage: ExplainLanguage;
   topicPrompt: string;
 }): Promise<FluencyXrayResponse> {
-  return postJson<FluencyXrayResponse>('/api/ai/fluency-xray', params, 28000);
+  return postJson<FluencyXrayResponse>('/api/ai/fluency-xray', params, 38000);
 }
 
 export function blobToBase64(blob: Blob): Promise<string> {

@@ -302,7 +302,8 @@ function formatAiError(err: unknown): {status: number; message: string} {
   if (msg.includes('MISSING_GEMINI_API_KEY')) {
     return {
       status: 503,
-      message: 'Gemini API key is not configured yet. Please add GEMINI_API_KEY in Settings > Secrets.',
+      message:
+        'Gemini API key is not configured on the server. Add GEMINI_API_KEY in Render Environment Variables (or Settings > Secrets) and restart/redeploy.',
     };
   }
   if (msg.includes('429') || msg.includes('RESOURCE_EXHAUSTED')) {
@@ -430,6 +431,18 @@ function buildTutorSystemInstruction(
 async function startServer() {
   const app = express();
   app.set('trust proxy', true);
+  app.use('/api', (req, res, next) => {
+    const origin = req.headers.origin;
+    res.setHeader('Access-Control-Allow-Origin', origin || '*');
+    res.setHeader('Vary', 'Origin');
+    res.setHeader('Access-Control-Allow-Methods', 'GET, POST, OPTIONS');
+    res.setHeader('Access-Control-Allow-Headers', 'Content-Type, Authorization');
+    if (req.method === 'OPTIONS') {
+      res.status(204).end();
+      return;
+    }
+    next();
+  });
   app.use(express.json({limit: '12mb'}));
 
   app.get(['/manifest.webmanifest', '/manifest.json'], (_req, res) => {

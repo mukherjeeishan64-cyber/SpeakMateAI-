@@ -1,5 +1,6 @@
 import React, {useEffect, useRef, useState} from 'react';
 import {
+  AlertCircle,
   BookMarked,
   Brain,
   CheckCircle2,
@@ -8,6 +9,7 @@ import {
   MicOff,
   PhoneOff,
   Play,
+  RefreshCw,
   Send,
   Sparkles,
   Square,
@@ -28,7 +30,7 @@ import {
 import {recordDailyPracticeCompleted} from '../services/localNotificationService.ts';
 import {addMistakeToVault} from '../services/mistakeVaultService.ts';
 import {getLocalOnboardingState} from '../services/onboardingService.ts';
-import {SpeechCaptureSession} from '../utils/audioRecorder.ts';
+import {SpeechCaptureSession, formatMicError} from '../utils/audioRecorder.ts';
 import {CONVERSATION_SCENARIOS} from '../shared/curriculumData.ts';
 import {SUPPORTED_LANGUAGES, getLanguageMeta} from '../shared/languages.ts';
 import {
@@ -113,6 +115,8 @@ export const AiTutorView: React.FC<AiTutorViewProps> = ({
   const [autoSpeak, setAutoSpeak] = useState(true);
   const [micPermission, setMicPermission] = useState<'UNKNOWN' | 'GRANTED' | 'DENIED'>('UNKNOWN');
   const [micError, setMicError] = useState<string | null>(null);
+  const [aiError, setAiError] = useState<string | null>(null);
+  const [lastPromptRetry, setLastPromptRetry] = useState<string | null>(null);
   const [coachImgError, setCoachImgError] = useState(false);
 
   const captureRef = useRef<SpeechCaptureSession | null>(null);
@@ -266,6 +270,8 @@ export const AiTutorView: React.FC<AiTutorViewProps> = ({
     const nextHistory = [...messages, userMsg];
     setMessages([...nextHistory, placeholderAssistant]);
     setInputText('');
+    setAiError(null);
+    setLastPromptRetry(clean);
     setThinking(true);
 
     try {
@@ -303,6 +309,7 @@ export const AiTutorView: React.FC<AiTutorViewProps> = ({
         ),
       );
       setThinking(false);
+      setLastPromptRetry(null);
       recordDailyPracticeCompleted(`Practiced ${selectedScenario.title} with AI Tutor`);
 
       if (ai.hasMistake && ai.correctedSentence) {
@@ -322,8 +329,10 @@ export const AiTutorView: React.FC<AiTutorViewProps> = ({
         void speakText(spokenParts.join(' '));
       }
     } catch (err) {
+      const errMsg = err instanceof Error ? err.message : 'AI Tutor could not respond.';
       setMessages((prev) => prev.filter((m) => m.id !== streamMsgId || m.text.trim().length > 0));
-      onToast(err instanceof Error ? err.message : 'AI Tutor could not respond.');
+      setAiError(errMsg);
+      onToast(errMsg);
     } finally {
       setThinking(false);
     }
@@ -419,7 +428,7 @@ export const AiTutorView: React.FC<AiTutorViewProps> = ({
         }
       } catch (err) {
         const msg = err instanceof Error ? err.message : 'Voice conversation failed.';
-        setMicError(msg);
+        setAiError(msg);
         onToast(msg);
         setThinking(false);
       }
@@ -427,6 +436,7 @@ export const AiTutorView: React.FC<AiTutorViewProps> = ({
     }
 
     stopAudio();
+    setAiError(null);
     try {
       const session = new SpeechCaptureSession();
       await session.start();
@@ -435,10 +445,7 @@ export const AiTutorView: React.FC<AiTutorViewProps> = ({
       setRecording(true);
     } catch (err) {
       setMicPermission('DENIED');
-      const msg =
-        err instanceof Error && err.message.includes('not supported')
-          ? err.message
-          : 'Microphone access denied or unavailable. Check browser/device mic permissions.';
+      const msg = formatMicError(err);
       setMicError(msg);
       onToast(msg);
     }
@@ -918,12 +925,29 @@ export const AiTutorView: React.FC<AiTutorViewProps> = ({
 
         {/* Input & Microphone Bar */}
         <div className="p-4 border-t border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-950/50 space-y-2">
+          {aiError && (
+            <div className="rounded-xl border border-rose-500/30 bg-rose-500/10 px-3 py-2 text-xs text-rose-700 dark:text-rose-300 flex flex-wrap items-center justify-between gap-2">
+              <div className="flex items-start gap-1.5 min-w-0 flex-1">
+                <AlertCircle className="w-3.5 h-3.5 shrink-0 mt-0.5" />
+                <span className="leading-snug">{aiError}</span>
+              </div>
+              {lastPromptRetry && !thinking && (
+                <button
+                  type="button"
+                  onClick={() => void sendTurn(lastPromptRetry)}
+                  className="px-2.5 py-1 rounded-lg bg-rose-600 hover:bg-rose-500 text-white text-[11px] font-semibold inline-flex items-center gap-1 cursor-pointer shrink-0"
+                >
+                  <RefreshCw className="w-3 h-3" /> Retry
+                </button>
+              )}
+            </div>
+          )}
           {(micPermission === 'DENIED' || micError) && (
-            <div className="text-xs text-rose-600 dark:text-rose-400 flex items-center gap-1.5">
-              <MicOff className="w-3.5 h-3.5 shrink-0" />
-              <span>
+            <div className="text-xs text-rose-600 dark:text-rose-400 flex items-start gap-1.5">
+              <MicOff className="w-3.5 h-3.5 shrink-0 mt-0.5" />
+              <span className="leading-snug">
                 {micError ||
-                  'Microphone access is blocked. Allow microphone permission in your browser to use voice mode, or type below.'}
+                  'Microphone access is blocked. Allow microphone permission in your browser/app settings to use voice mode, or type below.'}
               </span>
             </div>
           )}

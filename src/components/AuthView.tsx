@@ -1,8 +1,9 @@
-import React, {useEffect, useState} from 'react';
+import React, {useEffect, useRef, useState} from 'react';
 import {
   AlertCircle,
   CheckCircle2,
   Copy,
+  ExternalLink,
   Lock,
   Mail,
   RefreshCw,
@@ -12,6 +13,7 @@ import {
 import {
   FormattedAuthError,
   formatFirebaseAuthError,
+  isAndroidWebView,
   useAuth,
 } from '../contexts/AuthContext.tsx';
 
@@ -49,6 +51,12 @@ export const AuthView: React.FC<AuthViewProps> = ({
   const [busy, setBusy] = useState(false);
   const [authError, setAuthError] = useState<FormattedAuthError | null>(null);
   const [info, setInfo] = useState<string | null>(null);
+  const emailInputRef = useRef<HTMLInputElement | null>(null);
+  const inAndroidWebView = isAndroidWebView();
+  const externalChromeUrl =
+    typeof window !== 'undefined' && window.location.protocol.startsWith('http')
+      ? `intent://${window.location.host}${window.location.pathname}${window.location.search}#Intent;scheme=${window.location.protocol.replace(':', '')};package=com.android.chrome;end`
+      : 'https://speakmateai-1-wskw.onrender.com';
 
   useEffect(() => {
     if (authRedirectError) {
@@ -220,6 +228,12 @@ export const AuthView: React.FC<AuthViewProps> = ({
         <span className="whitespace-nowrap">Continue with Google</span>
       </button>
 
+      {inAndroidWebView && (
+        <p className="text-[11px] text-amber-700 dark:text-amber-300 bg-amber-500/10 border border-amber-500/25 rounded-xl px-3 py-2 leading-snug">
+          Android APK mode: Google blocks OAuth popups inside WebViews. Use <strong>Email &amp; Password</strong> below or <strong>Continue as Guest</strong> for instant access.
+        </p>
+      )}
+
       <div className="flex items-center gap-3">
         <div className="h-px flex-1 bg-slate-200 dark:bg-slate-800" />
         <span className="text-[11px] font-medium uppercase tracking-wider text-slate-400">or email</span>
@@ -249,6 +263,7 @@ export const AuthView: React.FC<AuthViewProps> = ({
           <div className="relative">
             <Mail className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
             <input
+              ref={emailInputRef}
               type="email"
               required
               value={email}
@@ -298,6 +313,28 @@ export const AuthView: React.FC<AuthViewProps> = ({
                 >
                   <Copy className="w-3 h-3" /> Copy Domain
                 </button>
+              </div>
+            )}
+            {authError.isWebViewBlocked && (
+              <div className="flex flex-wrap gap-2">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setError(null);
+                    emailInputRef.current?.focus();
+                  }}
+                  className="flex-1 min-h-[38px] px-3 rounded-lg bg-teal-600 hover:bg-teal-500 text-white text-xs font-semibold cursor-pointer"
+                >
+                  Use Email Login
+                </button>
+                <a
+                  href={externalChromeUrl}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="min-h-[38px] px-3 rounded-lg bg-slate-900 dark:bg-slate-800 hover:opacity-90 text-white text-xs font-semibold inline-flex items-center gap-1.5"
+                >
+                  <ExternalLink className="w-3.5 h-3.5" /> Open Chrome
+                </a>
               </div>
             )}
             {authError.canRetryWithRedirect && (

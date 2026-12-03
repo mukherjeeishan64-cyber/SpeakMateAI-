@@ -60,6 +60,22 @@ export interface FormattedAuthError {
   message: string;
   unauthorizedHost?: string;
   canRetryWithRedirect?: boolean;
+  isWebViewBlocked?: boolean;
+}
+
+export function isAndroidWebView(): boolean {
+  if (typeof window === 'undefined' || typeof navigator === 'undefined') return false;
+  const ua = navigator.userAgent || '';
+  const hasWvToken =
+    /; wv\)/i.test(ua) || (/\bAndroid\b/i.test(ua) && /\bVersion\/\d+\.\d+/i.test(ua));
+  const hasNativeBridge = Boolean(
+    (window as unknown as {Capacitor?: {isNativePlatform?: () => boolean}}).Capacitor?.isNativePlatform?.() ||
+      (window as unknown as {cordova?: unknown}).cordova ||
+      window.location.protocol === 'file:' ||
+      window.location.protocol === 'capacitor:' ||
+      window.location.hostname === 'appassets.androidplatform.net',
+  );
+  return hasWvToken || hasNativeBridge;
 }
 
 export function formatFirebaseAuthError(err: unknown): FormattedAuthError {
@@ -71,6 +87,7 @@ export function formatFirebaseAuthError(err: unknown): FormattedAuthError {
   const codeMatch = rawMessage.match(/\(?(auth\/[a-z0-9-]+)\)?/i);
   const code = rawCode || (codeMatch ? codeMatch[1] : '');
   const currentHost = typeof window !== 'undefined' ? window.location.hostname : '';
+  const inWebView = isAndroidWebView();
   const inIframe =
     typeof window !== 'undefined' &&
     (() => {
@@ -81,38 +98,54 @@ export function formatFirebaseAuthError(err: unknown): FormattedAuthError {
       }
     })();
 
+  if (code === 'auth/webview-disallowed' || /disallowed_useragent/i.test(rawMessage)) {
+    return {
+      code: 'auth/webview-disallowed',
+      isWebViewBlocked: true,
+      message:
+        'Google blocks "Continue with Google" inside embedded Android WebView APKs (disallowed_useragent). Please sign in or create an account with Email & Password below, or continue as Guest.',
+    };
+  }
+
   switch (code) {
     case 'auth/unauthorized-domain':
       return {
         code,
         unauthorizedHost: currentHost || undefined,
+        isWebViewBlocked: inWebView,
         message: currentHost
-          ? `Domain "${currentHost}" is not authorized in Firebase yet. Add it under Firebase Console -> Authentication -> Settings -> Authorized domains.`
+          ? `Domain "${currentHost}" is not authorized in Firebase yet. Add it under Firebase Console -> Authentication -> Settings -> Authorized domains (or use Email & Password below).`
           : 'This app domain is not authorized in Firebase Console -> Authentication -> Settings -> Authorized domains.',
       };
     case 'auth/popup-blocked':
       return {
         code,
-        canRetryWithRedirect: !inIframe,
-        message: inIframe
-          ? 'Sign-in popup was blocked by your browser. Please allow popups for this site and try again.'
-          : 'Sign-in popup was blocked by your browser. Tap "Try Redirect Sign-In" below to continue with Google.',
+        canRetryWithRedirect: !inIframe && !inWebView,
+        isWebViewBlocked: inWebView,
+        message: inWebView
+          ? 'Google Sign-In popup is blocked in this Android WebView APK. Please use Email & Password below or Guest mode.'
+          : inIframe
+            ? 'Sign-in popup was blocked by your browser. Please allow popups for this site and try again.'
+            : 'Sign-in popup was blocked by your browser. Tap "Try Redirect Sign-In" below to continue with Google.',
       };
     case 'auth/popup-closed-by-user':
     case 'auth/cancelled-popup-request':
       return {
         code,
-        canRetryWithRedirect: !inIframe,
-        message: !inIframe
+        canRetryWithRedirect: !inIframe && !inWebView,
+        message: !inIframe && !inWebView
           ? 'Google sign-in window closed before finishing. Try again or use Redirect Sign-In below.'
-          : 'Google sign-in window was closed before finishing. Please try again.',
+          : 'Google sign-in window was closed before finishing. Please try again or use Email & Password below.',
       };
     case 'auth/operation-not-supported-in-this-environment':
     case 'auth/web-storage-unsupported':
       return {
         code,
-        canRetryWithRedirect: !inIframe,
-        message: 'Popup sign-in is not supported in this browser view. Try Redirect Sign-In or Email sign-in below.',
+        canRetryWithRedirect: !inIframe && !inWebView,
+        isWebViewBlocked: inWebView,
+        message: inWebView
+          ? 'Google OAuth is not supported inside this Android WebView. Use Email & Password below or Continue as Guest.'
+          : 'Popup sign-in is not supported in this browser view. Try Redirect Sign-In or Email sign-in below.',
       };
     case 'auth/operation-not-allowed':
       return {
@@ -154,15 +187,19 @@ export function formatFirebaseAuthError(err: unknown): FormattedAuthError {
     case 'auth/internal-error':
       return {
         code,
-        canRetryWithRedirect: !inIframe,
-        message: !inIframe
-          ? 'Browser blocked the Google sign-in frame. Tap "Try Redirect Sign-In" below or use Email sign-in.'
-          : 'Google sign-in encountered an internal browser error. Please allow third-party cookies/popups or use Email sign-in.',
+        canRetryWithRedirect: !inIframe && !inWebView,
+        isWebViewBlocked: inWebView,
+        message: inWebView
+          ? 'This Android WebView blocked Google Sign-In. Please sign in with Email & Password below or use Guest mode.'
+          : !inIframe
+            ? 'Browser blocked the Google sign-in frame. Tap "Try Redirect Sign-In" below or use Email sign-in.'
+            : 'Google sign-in encountered an internal browser error. Please allow third-party cookies/popups or use Email sign-in.',
       };
     default:
       return {
         code: code || 'auth/unknown',
-        canRetryWithRedirect: !inIframe && rawMessage.toLowerCase().includes('popup'),
+        canRetryWithRedirect: !inIframe && !inWebView && rawMessage.toLowerCase().includes('popup'),
+        isWebViewBlocked: inWebView,
         message: rawMessage || 'Authentication failed. Please try again.',
       };
   }
@@ -685,6 +722,7 @@ export const AuthProvider: React.FC<{children: React.ReactNode}> = ({children}) 
         return true;
       }
     })();
+    const inWebView = isAndroidWebView();
     const isStandalonePwa =
       window.matchMedia('(display-mode: standalone)').matches ||
       (window.navigator as unknown as {standalone?: boolean}).standalone === true;
@@ -696,8 +734,22 @@ export const AuthProvider: React.FC<{children: React.ReactNode}> = ({children}) 
         typeof err === 'object' && err !== null && 'code' in err
           ? String((err as {code?: unknown}).code || '')
           : '';
+      if (
+        inWebView &&
+        (code === 'auth/popup-blocked' ||
+          code === 'auth/internal-error' ||
+          code === 'auth/operation-not-supported-in-this-environment' ||
+          code === 'auth/web-storage-unsupported' ||
+          code === 'auth/popup-closed-by-user')
+      ) {
+        const wvErr = new Error('Google Sign-In blocked in embedded Android WebView (disallowed_useragent).');
+        (wvErr as Error & {code: string}).code = 'auth/webview-disallowed';
+        throw wvErr;
+      }
+
       const shouldFallbackToRedirect =
         !inIframe &&
+        !inWebView &&
         (code === 'auth/popup-blocked' ||
           code === 'auth/operation-not-supported-in-this-environment' ||
           code === 'auth/web-storage-unsupported' ||

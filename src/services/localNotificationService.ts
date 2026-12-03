@@ -1,4 +1,5 @@
 import {auth} from '../firebase.ts';
+import {resolveApiUrl} from './aiApi.ts';
 import {
   AnnouncementDoc,
   AppNotificationItem,
@@ -212,7 +213,7 @@ export async function syncWebPushSubscription(
         return null;
       }
 
-      const keyRes = await fetch('/api/push/vapid-public-key');
+      const keyRes = await fetch(resolveApiUrl('/api/push/vapid-public-key'));
       if (!keyRes.ok) {
         throw new Error('Could not reach push key endpoint.');
       }
@@ -243,7 +244,7 @@ export async function syncWebPushSubscription(
       const timeZone = Intl.DateTimeFormat().resolvedOptions().timeZone || '';
       const tzOffsetMin = new Date().getTimezoneOffset();
 
-      const saveRes = await fetch('/api/push/subscribe', {
+      const saveRes = await fetch(resolveApiUrl('/api/push/subscribe'), {
         method: 'POST',
         headers,
         body: JSON.stringify({
@@ -297,7 +298,7 @@ async function markPracticedOnPushServer(dateKey: string): Promise<void> {
     const reg = await navigator.serviceWorker.getRegistration('/');
     const sub = await reg?.pushManager.getSubscription();
     if (!sub?.endpoint) return;
-    await fetch('/api/push/mark-practiced', {
+    await fetch(resolveApiUrl('/api/push/mark-practiced'), {
       method: 'POST',
       headers: {'Content-Type': 'application/json'},
       body: JSON.stringify({endpoint: sub.endpoint, dateKey}),
@@ -345,7 +346,7 @@ export async function sendRealMobilePushTest(options?: {
   }
 
   try {
-    const res = await fetch('/api/push/test', {
+    const res = await fetch(resolveApiUrl('/api/push/test'), {
       method: 'POST',
       headers: {'Content-Type': 'application/json'},
       body: JSON.stringify({
@@ -378,7 +379,7 @@ export async function sendRealMobilePushTest(options?: {
 
 export async function fetchAdminPushStats(idToken: string): Promise<{totalSubscribers: number} | null> {
   try {
-    const res = await fetch('/api/push/stats', {
+    const res = await fetch(resolveApiUrl('/api/push/stats'), {
       headers: {Authorization: `Bearer ${idToken}`},
     });
     if (!res.ok) return null;
@@ -393,7 +394,7 @@ export async function sendAdminMobilePushBroadcast(
   payload: {title: string; body: string; tab?: AppTab},
 ): Promise<{ok: boolean; sentCount?: number; totalSubscribers?: number; error?: string}> {
   try {
-    const res = await fetch('/api/push/admin-broadcast', {
+    const res = await fetch(resolveApiUrl('/api/push/admin-broadcast'), {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',

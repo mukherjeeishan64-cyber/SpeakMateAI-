@@ -37,7 +37,7 @@ import {
   subscribeMistakeVault,
   toggleMistakeMastered,
 } from '../services/mistakeVaultService.ts';
-import {SpeechCaptureSession} from '../utils/audioRecorder.ts';
+import {SpeechCaptureSession, formatMicError} from '../utils/audioRecorder.ts';
 import {
   BUILTIN_LESSONS,
   BUILTIN_QUIZZES,
@@ -337,8 +337,8 @@ export const PracticeHubView: React.FC<PracticeHubViewProps> = ({
       await session.start(langMeta.speechLang);
       captureRef.current = session;
       setBridgeRecording(true);
-    } catch {
-      const msg = 'Microphone permission is required for voice translation.';
+    } catch (err) {
+      const msg = formatMicError(err);
       setBridgeMicError(msg);
       onToast(msg);
     }
@@ -421,8 +421,8 @@ export const PracticeHubView: React.FC<PracticeHubViewProps> = ({
         const sec = Math.floor((Date.now() - xrayStartRef.current) / 1000);
         setXrayElapsedSec(sec);
       }, 400);
-    } catch {
-      const msg = 'Microphone permission is required to record your 60s speaking pitch.';
+    } catch (err) {
+      const msg = formatMicError(err);
       setXrayError(msg);
       onToast(msg);
     }
@@ -521,8 +521,8 @@ export const PracticeHubView: React.FC<PracticeHubViewProps> = ({
       await session.start();
       captureRef.current = session;
       setGrammarRecording(true);
-    } catch {
-      const msg = 'Microphone permission is required for voice grammar input.';
+    } catch (err) {
+      const msg = formatMicError(err);
       setGrammarMicError(msg);
       onToast(msg);
     }
@@ -559,8 +559,8 @@ export const PracticeHubView: React.FC<PracticeHubViewProps> = ({
       await session.start();
       captureRef.current = session;
       setPronRecording(true);
-    } catch {
-      const msg = 'Microphone permission denied or unavailable.';
+    } catch (err) {
+      const msg = formatMicError(err);
       setPronMicError(msg);
       onToast(msg);
     }
