@@ -2,6 +2,7 @@ import React, {useEffect, useState} from 'react';
 import {
   Ban,
   BarChart3,
+  Bell,
   BellRing,
   BookOpen,
   Clock,
@@ -10,7 +11,6 @@ import {
   LogOut,
   Mic,
   Moon,
-  Sparkles,
   Sun,
   User as UserIcon,
   X,
@@ -20,6 +20,7 @@ import {AiTutorView} from './components/AiTutorView.tsx';
 import {AuthView} from './components/AuthView.tsx';
 import {HomeDashboardView} from './components/HomeDashboardView.tsx';
 import {LaunchLoginView} from './components/LaunchLoginView.tsx';
+import {NotificationCenterDrawer} from './components/NotificationCenterDrawer.tsx';
 import {OfflineIndicator} from './components/OfflineIndicator.tsx';
 import {OnboardingFlow} from './components/OnboardingFlow.tsx';
 import {PracticeHubView} from './components/PracticeHubView.tsx';
@@ -29,17 +30,25 @@ import {PWAInstallButton} from './components/PWAInstallButton.tsx';
 import {useAuth} from './contexts/AuthContext.tsx';
 import {
   PracticeReminderPayload,
+  getUnreadNotificationCount,
+  markNotificationRead,
+  seedDailyBriefingIfNeeded,
+  setNotificationLearnerContext,
   snoozeDailyReminder,
   startDailyReminderScheduler,
   subscribeInAppReminders,
-  subscribeOpenTutorFromNotification,
+  subscribeNotificationFeed,
+  subscribeOpenTargetFromNotification,
+  syncAdminAnnouncementsToFeed,
 } from './services/localNotificationService.ts';
+import {getMistakeVault, subscribeMistakeVault} from './services/mistakeVaultService.ts';
 import {
   LocalOnboardingState,
   getLocalOnboardingState,
   saveLocalOnboardingState,
   subscribeLocalOnboardingState,
 } from './services/onboardingService.ts';
+import {BUILTIN_VOCABULARY} from './shared/curriculumData.ts';
 import {deriveNumericPlayerUid} from './shared/playerUid.ts';
 import {AppTab, PracticeModule} from './shared/speakmateTypes.ts';
 
@@ -52,7 +61,7 @@ const NAV_ITEMS: {id: AppTab; label: string; icon: React.ComponentType<{classNam
 ];
 
 export default function App() {
-  const {user, authReady, isAdmin, profile, themeMode, setThemeMode, logout} = useAuth();
+  const {user, authReady, isAdmin, profile, announcements, customVocab, themeMode, setThemeMode, logout} = useAuth();
   const [activeTab, setActiveTab] = useState<AppTab>(() => {
     if (typeof window === 'undefined') return 'HOME';
     const requested = new URLSearchParams(window.location.search).get('tab')?.toUpperCase();
@@ -67,10 +76,31 @@ export default function App() {
     }
     return 'HOME';
   });
-  const [practiceModule, setPracticeModule] = useState<PracticeModule>('COURSES');
+  const [practiceModule, setPracticeModule] = useState<PracticeModule>(() => {
+    if (typeof window === 'undefined') return 'COURSES';
+    const mod = new URLSearchParams(window.location.search).get('module')?.toUpperCase();
+    if (
+      mod === 'NATIVE_BRIDGE' ||
+      mod === 'FLUENCY_XRAY' ||
+      mod === 'MISTAKE_VAULT' ||
+      mod === 'COURSES' ||
+      mod === 'GRAMMAR' ||
+      mod === 'PRONUNCIATION' ||
+      mod === 'SCENARIOS' ||
+      mod === 'VOCABULARY' ||
+      mod === 'QUIZZES'
+    ) {
+      return mod;
+    }
+    return 'COURSES';
+  });
   const [launchScenarioId, setLaunchScenarioId] = useState<string | null>(null);
   const [tutorSeedPhrase, setTutorSeedPhrase] = useState<string | null>(null);
   const [authModalOpen, setAuthModalOpen] = useState(false);
+  const [notifDrawerOpen, setNotifDrawerOpen] = useState(false);
+  const [unreadNotifCount, setUnreadNotifCount] = useState<number>(() =>
+    getUnreadNotificationCount(),
+  );
   const [toast, setToast] = useState<string | null>(null);
   const [activeReminder, setActiveReminder] = useState<PracticeReminderPayload | null>(null);
   const [onboardingState, setOnboardingState] = useState<LocalOnboardingState>(() =>
@@ -138,6 +168,64 @@ export default function App() {
   );
 
   useEffect(() => {
+    setUnreadNotifCount(getUnreadNotificationCount());
+    return subscribeNotificationFeed((items) => {
+      setUnreadNotifCount(items.filter((i) => !i.read).length);
+    });
+  }, []);
+
+  // Keep learner notification context, daily briefing, and admin announcements synchronized
+  useEffect(() => {
+    const syncCtx = () => {
+      const allVocab = [...BUILTIN_VOCABULARY, ...customVocab];
+      const wotd = allVocab[new Date().getDate() % Math.max(1, allVocab.length)];
+      const pendingMistakes = getMistakeVault(user?.uid).filter((m) => !m.mastered).length;
+      const ctx = {
+        displayName: profile?.displayName || onboardingState.displayName || 'Learner',
+        streakDays: profile?.streakDays ?? 1,
+        xpPoints: profile?.xpPoints ?? 0,
+        explainLanguage: profile?.explainLanguage ?? onboardingState.explainLanguage,
+        learningLevel: profile?.learningLevel ?? onboardingState.learningLevel,
+        pendingMistakesCount: pendingMistakes,
+        wordOfDay: wotd
+          ? {
+              word: wotd.word,
+              phonetic: wotd.phonetic,
+              bengaliMeaning: wotd.bengaliMeaning,
+              hindiMeaning: wotd.hindiMeaning,
+            }
+          : undefined,
+      };
+      setNotificationLearnerContext(ctx);
+      if (!isBannedAccount && !isCheckingBanStatus) {
+        seedDailyBriefingIfNeeded(ctx);
+      }
+    };
+
+    syncCtx();
+    return subscribeMistakeVault(user?.uid, syncCtx);
+  }, [
+    customVocab,
+    isBannedAccount,
+    isCheckingBanStatus,
+    onboardingState.displayName,
+    onboardingState.explainLanguage,
+    onboardingState.learningLevel,
+    profile?.displayName,
+    profile?.explainLanguage,
+    profile?.learningLevel,
+    profile?.streakDays,
+    profile?.xpPoints,
+    user?.uid,
+  ]);
+
+  useEffect(() => {
+    if (!isBannedAccount && !isCheckingBanStatus && announcements.length > 0) {
+      syncAdminAnnouncementsToFeed(announcements);
+    }
+  }, [announcements, isBannedAccount, isCheckingBanStatus]);
+
+  useEffect(() => {
     if (isBannedAccount || isCheckingBanStatus) {
       setActiveReminder(null);
       return;
@@ -147,9 +235,13 @@ export default function App() {
       setActiveReminder(payload);
     });
 
-    const unsubOpenTutor = subscribeOpenTutorFromNotification(() => {
+    const unsubOpenTarget = subscribeOpenTargetFromNotification((target) => {
       setActiveReminder(null);
-      setActiveTab('TUTOR');
+      setNotifDrawerOpen(false);
+      if (target.practiceModule) {
+        setPracticeModule(target.practiceModule);
+      }
+      setActiveTab(target.tab || 'TUTOR');
     });
 
     const stopScheduler = startDailyReminderScheduler({
@@ -158,7 +250,7 @@ export default function App() {
 
     return () => {
       unsubInApp();
-      unsubOpenTutor();
+      unsubOpenTarget();
       stopScheduler();
     };
   }, [isBannedAccount, isCheckingBanStatus]);
@@ -281,9 +373,24 @@ export default function App() {
             </nav>
           )}
 
-          {/* Zone 3: Install + Theme + Account */}
+          {/* Zone 3: Install + Notifications + Theme + Account */}
           <div className="flex items-center gap-2">
             {!isBannedAccount && <PWAInstallButton compact onInstalledToast={showToast} />}
+            {!isBannedAccount && !isCheckingBanStatus && (
+              <button
+                type="button"
+                onClick={() => setNotifDrawerOpen(true)}
+                aria-label="Open Notification Center"
+                className="relative min-h-[40px] min-w-[40px] rounded-xl border border-slate-200 dark:border-slate-800 flex items-center justify-center text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer"
+              >
+                <Bell className="w-4 h-4" />
+                {unreadNotifCount > 0 && (
+                  <span className="absolute -top-1 -right-1 min-w-[18px] h-[18px] px-1 rounded-full bg-teal-600 text-white text-[10px] font-bold flex items-center justify-center tabular-nums shadow-xs">
+                    {unreadNotifCount > 9 ? '9+' : unreadNotifCount}
+                  </span>
+                )}
+              </button>
+            )}
             <button
               type="button"
               onClick={() => setThemeMode(themeMode === 'DARK' ? 'LIGHT' : 'DARK')}
@@ -407,12 +514,17 @@ export default function App() {
                   <button
                     type="button"
                     onClick={() => {
+                      markNotificationRead(activeReminder.id);
+                      const target = activeReminder.action;
                       setActiveReminder(null);
-                      setActiveTab('TUTOR');
+                      if (target?.practiceModule) {
+                        setPracticeModule(target.practiceModule);
+                      }
+                      setActiveTab(target?.tab || 'TUTOR');
                     }}
                     className="min-h-[38px] px-3.5 rounded-xl bg-teal-600 hover:bg-teal-500 text-white text-xs font-semibold flex items-center gap-1.5 cursor-pointer"
                   >
-                    <Mic className="w-3.5 h-3.5" /> Practice Now
+                    <Mic className="w-3.5 h-3.5" /> {activeReminder.action?.label || 'Practice Now'}
                   </button>
                   <button
                     type="button"
@@ -428,7 +540,10 @@ export default function App() {
                   <button
                     type="button"
                     aria-label="Dismiss practice reminder"
-                    onClick={() => setActiveReminder(null)}
+                    onClick={() => {
+                      markNotificationRead(activeReminder.id);
+                      setActiveReminder(null);
+                    }}
                     className="min-h-[38px] min-w-[38px] rounded-xl border border-slate-300 dark:border-slate-700 hover:bg-white/60 dark:hover:bg-slate-800 text-slate-600 dark:text-slate-300 flex items-center justify-center cursor-pointer"
                   >
                     <X className="w-4 h-4" />
@@ -544,6 +659,24 @@ export default function App() {
           </div>
         </div>
       )}
+
+      <NotificationCenterDrawer
+        open={notifDrawerOpen}
+        onClose={() => setNotifDrawerOpen(false)}
+        onNavigateTarget={(tab, mod) => {
+          if (mod) setPracticeModule(mod);
+          setActiveTab(tab);
+        }}
+        onOpenSettings={() => {
+          setActiveTab('PROFILE');
+          window.setTimeout(() => {
+            document
+              .getElementById('daily-reminder-settings')
+              ?.scrollIntoView({behavior: 'smooth', block: 'center'});
+          }, 80);
+        }}
+        onToast={showToast}
+      />
 
       <OfflineIndicator />
 

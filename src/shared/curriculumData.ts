@@ -1,4 +1,13 @@
 import {LessonItem, QuizQuestion, ScenarioItem, VocabItem} from './speakmateTypes.ts';
+import {
+  EXTRA_BUILTIN_VOCABULARY,
+  EXTRA_CONVERSATION_SCENARIOS,
+  EXTRA_PRONUNCIATION_DRILLS,
+  FLUENCY_CHALLENGE_TOPICS,
+  GENERATED_1000_PLUS_QUIZZES,
+} from './quizBank1000.ts';
+
+export {FLUENCY_CHALLENGE_TOPICS};
 
 export const LEARNING_LEVEL_META = [
   {
@@ -910,6 +919,7 @@ export const BUILTIN_VOCABULARY: VocabItem[] = [
     antonyms: ['Worsen'],
     level: 'ADVANCED',
   },
+  ...EXTRA_BUILTIN_VOCABULARY,
 ];
 
 export const CONVERSATION_SCENARIOS: ScenarioItem[] = [
@@ -1005,6 +1015,7 @@ export const CONVERSATION_SCENARIOS: ScenarioItem[] = [
     bengaliCue: 'আপনার দৈনন্দিন রুটিন ও পরিকল্পনা ইংরেজিতে বলুন।',
     hindiCue: 'अपनी दिनचर्या और आज की योजना अंग्रेज़ी में बताएँ।',
   },
+  ...EXTRA_CONVERSATION_SCENARIOS,
 ];
 
 export const BUILTIN_QUIZZES: QuizQuestion[] = [
@@ -1150,6 +1161,7 @@ export const BUILTIN_QUIZZES: QuizQuestion[] = [
     correctIndex: 1,
     explanation: 'Acknowledging the other person ("I see your point; however...") sounds professional and respectful.',
   },
+  ...GENERATED_1000_PLUS_QUIZZES,
 ];
 
 export const PRONUNCIATION_DRILLS = [
@@ -1181,4 +1193,5 @@ export const PRONUNCIATION_DRILLS = [
     phonetic: '/θæŋk juː fɔːr ði ˌɒpərˈtjuːnəti tuː prɪˈzɛnt ˈaʊər ˈkwɔːrtərli ˈstrætədʒi/',
     focus: 'Articulate "th" in "Thank" softly and stress "STRAT-e-gy".',
   },
+  ...EXTRA_PRONUNCIATION_DRILLS,
 ];

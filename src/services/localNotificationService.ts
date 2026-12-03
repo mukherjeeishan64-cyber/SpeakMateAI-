@@ -1,32 +1,80 @@
+import {
+  AnnouncementDoc,
+  AppNotificationItem,
+  AppTab,
+  ExplainLanguage,
+  LearningLevel,
+  NotificationActionTarget,
+  NotificationCategory,
+  PracticeModule,
+} from '../shared/speakmateTypes.ts';
+
 export type NotificationPermissionState = 'granted' | 'denied' | 'default' | 'unsupported';
 
 export interface ReminderSettings {
   enabled: boolean;
-  time: string; // 24-hour "HH:MM" in local timezone
+  time: string; // Primary Daily Reminder ("HH:MM" in local timezone)
   days: number[]; // 0 (Sunday) .. 6 (Saturday)
   customMessage: string;
-  lastTriggeredDate: string; // Local "YYYY-MM-DD"
+  streakSaverEnabled: boolean;
+  streakSaverTime: string; // Evening rescue time ("HH:MM")
+  morningSparkEnabled: boolean;
+  morningSparkTime: string; // Morning word/vault nudge ("HH:MM")
+  quietHoursEnabled: boolean;
+  quietStart: string; // e.g. "22:30"
+  quietEnd: string; // e.g. "07:00"
+  soundEnabled: boolean;
+  smartPersonalizedCopy: boolean;
+  practicedTodayDate: string; // Local "YYYY-MM-DD" when user last practiced
+  lastTriggeredDate: string; // Local "YYYY-MM-DD" for primary reminder
+  lastMorningDate: string; // Local "YYYY-MM-DD" for morning spark
+  lastStreakSaverDate: string; // Local "YYYY-MM-DD" for streak saver
   lastTriggeredAt: number; // Epoch ms
   snoozeUntil: number | null; // Epoch ms when snoozed
 }
 
 export interface PracticeReminderPayload {
+  id: string;
+  category: NotificationCategory;
   title: string;
   body: string;
   triggeredAt: number;
   isManualPreview?: boolean;
+  action?: NotificationActionTarget;
+}
+
+export interface NotificationLearnerContext {
+  displayName?: string;
+  streakDays?: number;
+  xpPoints?: number;
+  explainLanguage?: ExplainLanguage;
+  learningLevel?: LearningLevel;
+  pendingMistakesCount?: number;
+  wordOfDay?: {
+    word: string;
+    phonetic: string;
+    bengaliMeaning?: string;
+    hindiMeaning?: string;
+  };
 }
 
 const STORAGE_KEY = 'speakmate_daily_reminder_v1';
+const FEED_STORAGE_KEY = 'speakmate_notification_feed_v1';
+const LEARNER_CTX_STORAGE_KEY = 'speakmate_notif_learner_ctx_v1';
+const ANNOUNCEMENT_SEEN_KEY = 'speakmate_seen_announcements_v1';
+const DAILY_BRIEFING_DATE_KEY = 'speakmate_daily_briefing_date_v1';
 const PERMISSION_PROMPTED_SESSION_KEY = 'speakmate_notif_auto_prompted_v1';
+
 const SETTINGS_CHANGED_EVENT = 'speakmate:reminder-settings-changed';
 const PERMISSION_CHANGED_EVENT = 'speakmate:notification-permission-changed';
 const IN_APP_REMINDER_EVENT = 'speakmate:in-app-reminder';
-const OPEN_TUTOR_EVENT = 'speakmate:open-tutor-from-notification';
+const FEED_CHANGED_EVENT = 'speakmate:notification-feed-changed';
+const OPEN_TARGET_EVENT = 'speakmate:open-target-from-notification';
 
 const IDB_NAME = 'speakmate-notifications-db';
 const IDB_STORE = 'schedule';
 const IDB_KEY = 'daily_reminder';
+const IDB_CTX_KEY = 'learner_context';
 
 export const DEFAULT_REMINDER_MESSAGE =
   'Time for 5 minutes of English speaking practice with SpeakMate AI!';
@@ -39,16 +87,28 @@ const DEFAULT_SETTINGS: ReminderSettings = {
   time: '19:00',
   days: ALL_DAYS,
   customMessage: DEFAULT_REMINDER_MESSAGE,
+  streakSaverEnabled: true,
+  streakSaverTime: '21:15',
+  morningSparkEnabled: true,
+  morningSparkTime: '08:30',
+  quietHoursEnabled: true,
+  quietStart: '22:30',
+  quietEnd: '07:00',
+  soundEnabled: true,
+  smartPersonalizedCopy: true,
+  practicedTodayDate: '',
   lastTriggeredDate: '',
+  lastMorningDate: '',
+  lastStreakSaverDate: '',
   lastTriggeredAt: 0,
   snoozeUntil: null,
 };
 
-function sanitizeTime(value: unknown): string {
+function sanitizeTime(value: unknown, fallback: string = DEFAULT_SETTINGS.time): string {
   if (typeof value === 'string' && /^([01]\d|2[0-3]):[0-5]\d$/.test(value)) {
     return value;
   }
-  return DEFAULT_SETTINGS.time;
+  return fallback;
 }
 
 function sanitizeDays(value: unknown): number[] {
@@ -91,7 +151,52 @@ export function formatTime12h(hhmm: string): string {
   return `${displayHour}:${String(minutes).padStart(2, '0')} ${period}`;
 }
 
-async function persistScheduleToIndexedDb(settings: ReminderSettings): Promise<void> {
+export function isWithinQuietHours(settings: ReminderSettings, date: Date = new Date()): boolean {
+  if (!settings.quietHoursEnabled) return false;
+  const start = parseTimeParts(settings.quietStart);
+  const end = parseTimeParts(settings.quietEnd);
+  const nowMin = date.getHours() * 60 + date.getMinutes();
+  const startMin = start.hours * 60 + start.minutes;
+  const endMin = end.hours * 60 + end.minutes;
+  if (startMin === endMin) return false;
+  if (startMin < endMin) {
+    return nowMin >= startMin && nowMin < endMin;
+  }
+  return nowMin >= startMin || nowMin < endMin;
+}
+
+export function isPracticedToday(settings: ReminderSettings = getReminderSettings(), now: Date = new Date()): boolean {
+  return settings.practicedTodayDate === formatLocalDateKey(now);
+}
+
+function getStoredLearnerContext(): NotificationLearnerContext {
+  if (typeof window === 'undefined') return {};
+  try {
+    const raw = window.localStorage.getItem(LEARNER_CTX_STORAGE_KEY);
+    if (!raw) return {};
+    return JSON.parse(raw) as NotificationLearnerContext;
+  } catch {
+    return {};
+  }
+}
+
+export function setNotificationLearnerContext(ctx: NotificationLearnerContext): void {
+  if (typeof window === 'undefined') return;
+  try {
+    const prev = getStoredLearnerContext();
+    const merged: NotificationLearnerContext = {
+      ...prev,
+      ...ctx,
+    };
+    window.localStorage.setItem(LEARNER_CTX_STORAGE_KEY, JSON.stringify(merged));
+    void persistKeyToIndexedDb(IDB_CTX_KEY, merged);
+    syncSettingsWithServiceWorker(getReminderSettings());
+  } catch {
+    // ignore storage errors
+  }
+}
+
+async function persistKeyToIndexedDb(key: string, value: unknown): Promise<void> {
   if (typeof indexedDB === 'undefined') return;
   try {
     const db = await new Promise<IDBDatabase>((resolve, reject) => {
@@ -106,7 +211,7 @@ async function persistScheduleToIndexedDb(settings: ReminderSettings): Promise<v
     });
     await new Promise<void>((resolve) => {
       const tx = db.transaction(IDB_STORE, 'readwrite');
-      tx.objectStore(IDB_STORE).put(settings, IDB_KEY);
+      tx.objectStore(IDB_STORE).put(value, key);
       tx.oncomplete = () => resolve();
       tx.onerror = () => resolve();
     });
@@ -115,20 +220,231 @@ async function persistScheduleToIndexedDb(settings: ReminderSettings): Promise<v
   }
 }
 
+export function buildSmartReminderCopy(
+  slot: 'PRIMARY' | 'MORNING_SPARK' | 'STREAK_SAVER',
+  settings: ReminderSettings = getReminderSettings(),
+  ctx: NotificationLearnerContext = getStoredLearnerContext(),
+): {
+  category: NotificationCategory;
+  title: string;
+  body: string;
+  action: NotificationActionTarget;
+  tag: string;
+} {
+  const name = ctx.displayName?.trim() || 'Learner';
+  const streak = Math.max(1, ctx.streakDays ?? 1);
+  const lang = ctx.explainLanguage ?? 'ENGLISH';
+  const pendingMistakes = Math.max(0, ctx.pendingMistakesCount ?? 0);
+  const wotd = ctx.wordOfDay;
+  const custom = settings.customMessage?.trim();
+  const hasCustomOverride = Boolean(custom && custom !== DEFAULT_REMINDER_MESSAGE);
+
+  if (!settings.smartPersonalizedCopy) {
+    return {
+      category: slot === 'STREAK_SAVER' ? 'STREAK_SAVER' : slot === 'MORNING_SPARK' ? 'WORD_OF_DAY' : 'DAILY_PRACTICE',
+      title:
+        slot === 'STREAK_SAVER'
+          ? 'Streak Saver Reminder'
+          : slot === 'MORNING_SPARK'
+            ? 'Morning English Warm-Up'
+            : 'Daily English Practice Time',
+      body: custom || DEFAULT_REMINDER_MESSAGE,
+      action: {tab: 'TUTOR', label: 'Start Speaking'},
+      tag: `speakmate-${slot.toLowerCase()}`,
+    };
+  }
+
+  if (slot === 'MORNING_SPARK') {
+    if (pendingMistakes > 0) {
+      const bnBody = `${name}, তোমার Mistake Vault-এ ${pendingMistakes}টি ভুল রিভিশনের জন্য আছে। ২ মিনিটে দেখে নাও!`;
+      const hiBody = `${name}, आपके Mistake Vault में ${pendingMistakes} वाक्य रिवीज़न के लिए हैं। 2 मिनट में सुधारें!`;
+      const enBody = `${name}, you have ${pendingMistakes} slip${pendingMistakes > 1 ? 's' : ''} ready in your Mistake Vault. Master them in 2 minutes!`;
+      return {
+        category: 'MISTAKE_REVIEW',
+        title: lang === 'BENGALI' ? 'সকালের স্মার্ট রিভিশন' : 'Morning Mistake Review',
+        body: lang === 'BENGALI' ? bnBody : lang === 'HINDI' ? hiBody : enBody,
+        action: {tab: 'PRACTICE', practiceModule: 'MISTAKE_VAULT', label: 'Review Mistakes'},
+        tag: 'speakmate-morning-spark',
+      };
+    }
+
+    if (wotd) {
+      const bnBody = `আজকের শব্দ "${wotd.word}" (${wotd.phonetic})${wotd.bengaliMeaning ? ` — অর্থ: ${wotd.bengaliMeaning}` : ''}। একবার শুনে বলার প্র্যাকটিস করো!`;
+      const hiBody = `आज का शब्द "${wotd.word}" (${wotd.phonetic})${wotd.hindiMeaning ? ` — अर्थ: ${wotd.hindiMeaning}` : ''}। सुनकर बोलने का अभ्यास करें!`;
+      const enBody = `Word of the Day: "${wotd.word}" (${wotd.phonetic}). Tap to hear native pronunciation and use it in a sentence!`;
+      return {
+        category: 'WORD_OF_DAY',
+        title: lang === 'BENGALI' ? 'আজকের ইংরেজি শব্দ (Morning Spark)' : `Morning Word: ${wotd.word}`,
+        body: lang === 'BENGALI' ? bnBody : lang === 'HINDI' ? hiBody : enBody,
+        action: {tab: 'PRACTICE', practiceModule: 'VOCABULARY', label: 'Learn Word'},
+        tag: 'speakmate-morning-spark',
+      };
+    }
+
+    return {
+      category: 'WORD_OF_DAY',
+      title: lang === 'BENGALI' ? 'সকালের ৬০ সেকেন্ডের চ্যালেঞ্জ' : '60-Second Morning Fluency Check',
+      body:
+        lang === 'BENGALI'
+          ? `${name}, সকালটা শুরু করো ১ মিনিটের Fluency X-Ray দিয়ে—তোমার ইংরেজির গতি ও CEFR স্কোর দেখে নাও!`
+          : `Good morning ${name}! Start your day with a quick 60s Fluency X-Ray and see your live CEFR score.`,
+      action: {tab: 'PRACTICE', practiceModule: 'FLUENCY_XRAY', label: '60s Fluency X-Ray'},
+      tag: 'speakmate-morning-spark',
+    };
+  }
+
+  if (slot === 'STREAK_SAVER') {
+    const bnBody = `${name}, আজ এখনো প্র্যাকটিস করা হয়নি! ১টি ছোট কুইজ বা AI টিউটরের সাথে কথা বলে তোমার ${streak} দিনের স্ট্রিক বাঁচিয়ে নাও।`;
+    const hiBody = `${name}, आज अभी तक प्रैक्टिस नहीं हुई है! अपनी ${streak} दिन की स्ट्रीक बचाने के लिए 2 मिनट बोलें।`;
+    const enBody = `Heads up ${name}! Don't break your ${streak}-day streak—complete 1 quick quiz or 60s speaking drill before midnight.`;
+    return {
+      category: 'STREAK_SAVER',
+      title: lang === 'BENGALI' ? `স্ট্রিক সতর্কতা · ${streak} দিনের স্ট্রিক` : `Streak Saver · ${streak}-Day Streak`,
+      body: lang === 'BENGALI' ? bnBody : lang === 'HINDI' ? hiBody : enBody,
+      action: {tab: 'PRACTICE', practiceModule: 'QUIZZES', label: 'Save My Streak'},
+      tag: 'speakmate-streak-saver',
+    };
+  }
+
+  // PRIMARY slot
+  if (hasCustomOverride && custom) {
+    return {
+      category: 'DAILY_PRACTICE',
+      title: lang === 'BENGALI' ? 'ইংরেজি বলার প্র্যাকটিস সময়' : 'Daily English Practice Time',
+      body: custom,
+      action: {tab: 'TUTOR', label: 'Start Speaking'},
+      tag: 'speakmate-daily-practice',
+    };
+  }
+
+  const bnPrimary = `${name}, মাত্র ৫ মিনিট AI টিউটরের সাথে ইংরেজি বলার প্র্যাকটিস করো—তোমার ${streak} দিনের স্ট্রিক আরও এগিয়ে নাও!`;
+  const hiPrimary = `${name}, AI ट्यूटर के साथ 5 मिनट इंग्लिश बोलने की प्रैक्टिस करें और अपनी ${streak} दिन की स्ट्रीक बढ़ाएं!`;
+  const enPrimary = `${name}, ready for 5 minutes with your AI Coach? Keep your ${streak}-day fluency streak growing today.`;
+
+  return {
+    category: 'DAILY_PRACTICE',
+    title: lang === 'BENGALI' ? 'দৈনিক ইংরেজি প্র্যাকটিস রিমাইন্ডার' : 'Daily English Practice Time',
+    body: lang === 'BENGALI' ? bnPrimary : lang === 'HINDI' ? hiPrimary : enPrimary,
+    action: {tab: 'TUTOR', label: 'Start Speaking'},
+    tag: 'speakmate-daily-practice',
+  };
+}
+
+function buildUpcomingTriggerPayloads(settings: ReminderSettings, now: Date = new Date()) {
+  if (!settings.enabled || getNotificationPermissionStatus() !== 'granted') return [];
+  const triggers: Array<{
+    tag: string;
+    timestamp: number;
+    title: string;
+    body: string;
+    tab: AppTab;
+    practiceModule?: PracticeModule;
+    actionLabel: string;
+  }> = [];
+
+  const nowMs = now.getTime();
+  const todayKey = formatLocalDateKey(now);
+  const ctx = getStoredLearnerContext();
+
+  // 1. Snoozed primary
+  if (settings.snoozeUntil && settings.snoozeUntil > nowMs) {
+    const copy = buildSmartReminderCopy('PRIMARY', settings, ctx);
+    triggers.push({
+      tag: 'speakmate-snoozed-trigger',
+      timestamp: settings.snoozeUntil,
+      title: `Snoozed Reminder · ${copy.title}`,
+      body: copy.body,
+      tab: copy.action.tab,
+      practiceModule: copy.action.practiceModule,
+      actionLabel: copy.action.label,
+    });
+  }
+
+  // 2. Next primary reminder
+  const nextPrimary = getNextReminderDate(settings, now);
+  if (nextPrimary && !isWithinQuietHours(settings, nextPrimary)) {
+    const copy = buildSmartReminderCopy('PRIMARY', settings, ctx);
+    triggers.push({
+      tag: 'speakmate-primary-trigger',
+      timestamp: nextPrimary.getTime(),
+      title: copy.title,
+      body: copy.body,
+      tab: copy.action.tab,
+      practiceModule: copy.action.practiceModule,
+      actionLabel: copy.action.label,
+    });
+  }
+
+  // 3. Morning spark (today if future, else tomorrow)
+  if (settings.morningSparkEnabled) {
+    const {hours, minutes} = parseTimeParts(settings.morningSparkTime);
+    let morningTarget = new Date(now.getFullYear(), now.getMonth(), now.getDate(), hours, minutes, 0, 0);
+    if (morningTarget.getTime() <= nowMs || settings.lastMorningDate === todayKey) {
+      morningTarget = new Date(now.getFullYear(), now.getMonth(), now.getDate() + 1, hours, minutes, 0, 0);
+    }
+    if (!isWithinQuietHours(settings, morningTarget)) {
+      const copy = buildSmartReminderCopy('MORNING_SPARK', settings, ctx);
+      triggers.push({
+        tag: 'speakmate-morning-trigger',
+        timestamp: morningTarget.getTime(),
+        title: copy.title,
+        body: copy.body,
+        tab: copy.action.tab,
+        practiceModule: copy.action.practiceModule,
+        actionLabel: copy.action.label,
+      });
+    }
+  }
+
+  // 4. Streak Saver (only scheduled for today if NOT practiced yet, or tomorrow)
+  if (settings.streakSaverEnabled) {
+    const {hours, minutes} = parseTimeParts(settings.streakSaverTime);
+    let saverTarget = new Date(now.getFullYear(), now.getMonth(), now.getDate(), hours, minutes, 0, 0);
+    if (
+      saverTarget.getTime() <= nowMs ||
+      settings.lastStreakSaverDate === todayKey ||
+      settings.practicedTodayDate === todayKey
+    ) {
+      saverTarget = new Date(now.getFullYear(), now.getMonth(), now.getDate() + 1, hours, minutes, 0, 0);
+    }
+    if (!isWithinQuietHours(settings, saverTarget)) {
+      const copy = buildSmartReminderCopy('STREAK_SAVER', settings, ctx);
+      triggers.push({
+        tag: 'speakmate-streak-trigger',
+        timestamp: saverTarget.getTime(),
+        title: copy.title,
+        body: copy.body,
+        tab: copy.action.tab,
+        practiceModule: copy.action.practiceModule,
+        actionLabel: copy.action.label,
+      });
+    }
+  }
+
+  return triggers;
+}
+
 function syncSettingsWithServiceWorker(settings: ReminderSettings): void {
-  void persistScheduleToIndexedDb(settings);
+  void persistKeyToIndexedDb(IDB_KEY, settings);
+  const triggers = buildUpcomingTriggerPayloads(settings);
+
   if (typeof navigator !== 'undefined' && 'serviceWorker' in navigator) {
     try {
-      navigator.serviceWorker.controller?.postMessage({
-        type: 'SYNC_REMINDER_SETTINGS',
-        payload: settings,
-      });
+      const send = (target: ServiceWorker | null | undefined) => {
+        if (!target) return;
+        target.postMessage({
+          type: 'SYNC_REMINDER_SETTINGS',
+          payload: settings,
+        });
+        target.postMessage({
+          type: 'SCHEDULE_NOTIFICATION_TRIGGERS',
+          triggers,
+        });
+      };
+      send(navigator.serviceWorker.controller);
       void navigator.serviceWorker.ready
         .then((reg) => {
-          reg.active?.postMessage({
-            type: 'SYNC_REMINDER_SETTINGS',
-            payload: settings,
-          });
+          send(reg.active);
         })
         .catch(() => undefined);
     } catch {
@@ -145,13 +461,33 @@ export function getReminderSettings(): ReminderSettings {
     const parsed = JSON.parse(raw) as Partial<ReminderSettings>;
     return {
       enabled: parsed.enabled !== undefined ? Boolean(parsed.enabled) : true,
-      time: sanitizeTime(parsed.time),
+      time: sanitizeTime(parsed.time, DEFAULT_SETTINGS.time),
       days: sanitizeDays(parsed.days),
       customMessage:
         typeof parsed.customMessage === 'string' && parsed.customMessage.trim().length > 0
           ? parsed.customMessage.trim().slice(0, 160)
           : DEFAULT_REMINDER_MESSAGE,
-      lastTriggeredDate: typeof parsed.lastTriggeredDate === 'string' ? parsed.lastTriggeredDate : '',
+      streakSaverEnabled:
+        parsed.streakSaverEnabled !== undefined ? Boolean(parsed.streakSaverEnabled) : true,
+      streakSaverTime: sanitizeTime(parsed.streakSaverTime, DEFAULT_SETTINGS.streakSaverTime),
+      morningSparkEnabled:
+        parsed.morningSparkEnabled !== undefined ? Boolean(parsed.morningSparkEnabled) : true,
+      morningSparkTime: sanitizeTime(parsed.morningSparkTime, DEFAULT_SETTINGS.morningSparkTime),
+      quietHoursEnabled:
+        parsed.quietHoursEnabled !== undefined ? Boolean(parsed.quietHoursEnabled) : true,
+      quietStart: sanitizeTime(parsed.quietStart, DEFAULT_SETTINGS.quietStart),
+      quietEnd: sanitizeTime(parsed.quietEnd, DEFAULT_SETTINGS.quietEnd),
+      soundEnabled: parsed.soundEnabled !== undefined ? Boolean(parsed.soundEnabled) : true,
+      smartPersonalizedCopy:
+        parsed.smartPersonalizedCopy !== undefined ? Boolean(parsed.smartPersonalizedCopy) : true,
+      practicedTodayDate:
+        typeof parsed.practicedTodayDate === 'string' ? parsed.practicedTodayDate : '',
+      lastTriggeredDate:
+        typeof parsed.lastTriggeredDate === 'string' ? parsed.lastTriggeredDate : '',
+      lastMorningDate:
+        typeof parsed.lastMorningDate === 'string' ? parsed.lastMorningDate : '',
+      lastStreakSaverDate:
+        typeof parsed.lastStreakSaverDate === 'string' ? parsed.lastStreakSaverDate : '',
       lastTriggeredAt: typeof parsed.lastTriggeredAt === 'number' ? parsed.lastTriggeredAt : 0,
       snoozeUntil:
         typeof parsed.snoozeUntil === 'number' && Number.isFinite(parsed.snoozeUntil)
@@ -180,14 +516,53 @@ export function saveReminderSettings(patch: Partial<ReminderSettings>): Reminder
   const current = getReminderSettings();
   const next: ReminderSettings = {
     enabled: patch.enabled !== undefined ? Boolean(patch.enabled) : current.enabled,
-    time: patch.time !== undefined ? sanitizeTime(patch.time) : current.time,
+    time: patch.time !== undefined ? sanitizeTime(patch.time, current.time) : current.time,
     days: patch.days !== undefined ? sanitizeDays(patch.days) : current.days,
     customMessage:
-      patch.customMessage !== undefined
-        ? patch.customMessage.slice(0, 160)
-        : current.customMessage,
+      patch.customMessage !== undefined ? patch.customMessage.slice(0, 160) : current.customMessage,
+    streakSaverEnabled:
+      patch.streakSaverEnabled !== undefined
+        ? Boolean(patch.streakSaverEnabled)
+        : current.streakSaverEnabled,
+    streakSaverTime:
+      patch.streakSaverTime !== undefined
+        ? sanitizeTime(patch.streakSaverTime, current.streakSaverTime)
+        : current.streakSaverTime,
+    morningSparkEnabled:
+      patch.morningSparkEnabled !== undefined
+        ? Boolean(patch.morningSparkEnabled)
+        : current.morningSparkEnabled,
+    morningSparkTime:
+      patch.morningSparkTime !== undefined
+        ? sanitizeTime(patch.morningSparkTime, current.morningSparkTime)
+        : current.morningSparkTime,
+    quietHoursEnabled:
+      patch.quietHoursEnabled !== undefined
+        ? Boolean(patch.quietHoursEnabled)
+        : current.quietHoursEnabled,
+    quietStart:
+      patch.quietStart !== undefined
+        ? sanitizeTime(patch.quietStart, current.quietStart)
+        : current.quietStart,
+    quietEnd:
+      patch.quietEnd !== undefined
+        ? sanitizeTime(patch.quietEnd, current.quietEnd)
+        : current.quietEnd,
+    soundEnabled: patch.soundEnabled !== undefined ? Boolean(patch.soundEnabled) : current.soundEnabled,
+    smartPersonalizedCopy:
+      patch.smartPersonalizedCopy !== undefined
+        ? Boolean(patch.smartPersonalizedCopy)
+        : current.smartPersonalizedCopy,
+    practicedTodayDate:
+      patch.practicedTodayDate !== undefined ? patch.practicedTodayDate : current.practicedTodayDate,
     lastTriggeredDate:
       patch.lastTriggeredDate !== undefined ? patch.lastTriggeredDate : current.lastTriggeredDate,
+    lastMorningDate:
+      patch.lastMorningDate !== undefined ? patch.lastMorningDate : current.lastMorningDate,
+    lastStreakSaverDate:
+      patch.lastStreakSaverDate !== undefined
+        ? patch.lastStreakSaverDate
+        : current.lastStreakSaverDate,
     lastTriggeredAt:
       patch.lastTriggeredAt !== undefined ? patch.lastTriggeredAt : current.lastTriggeredAt,
     snoozeUntil: patch.snoozeUntil !== undefined ? patch.snoozeUntil : current.snoozeUntil,
@@ -216,7 +591,7 @@ export function applySyncedReminderSettings(patch: {
   const next: ReminderSettings = {
     ...current,
     enabled: patch.enabled !== undefined ? Boolean(patch.enabled) : current.enabled,
-    time: patch.time !== undefined ? sanitizeTime(patch.time) : current.time,
+    time: patch.time !== undefined ? sanitizeTime(patch.time, current.time) : current.time,
     days: patch.days !== undefined ? sanitizeDays(patch.days) : current.days,
     customMessage:
       patch.customMessage !== undefined && patch.customMessage.trim().length > 0
@@ -245,6 +620,217 @@ export function subscribeReminderSettings(listener: (settings: ReminderSettings)
   };
 }
 
+// --- In-App Notification Center Inbox ---
+
+function updateAppBadgeCount(unreadCount: number): void {
+  if (typeof navigator === 'undefined') return;
+  const nav = navigator as Navigator & {
+    setAppBadge?: (contents?: number) => Promise<void>;
+    clearAppBadge?: () => Promise<void>;
+  };
+  try {
+    if (unreadCount > 0 && typeof nav.setAppBadge === 'function') {
+      void nav.setAppBadge(unreadCount).catch(() => undefined);
+    } else if (unreadCount <= 0 && typeof nav.clearAppBadge === 'function') {
+      void nav.clearAppBadge().catch(() => undefined);
+    }
+  } catch {
+    // ignore unsupported badge API
+  }
+}
+
+export function getNotificationFeed(): AppNotificationItem[] {
+  if (typeof window === 'undefined') return [];
+  try {
+    const raw = window.localStorage.getItem(FEED_STORAGE_KEY);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    if (!Array.isArray(parsed)) return [];
+    return parsed.slice(0, 40) as AppNotificationItem[];
+  } catch {
+    return [];
+  }
+}
+
+function writeNotificationFeed(items: AppNotificationItem[]): AppNotificationItem[] {
+  const capped = items.slice(0, 40);
+  if (typeof window !== 'undefined') {
+    try {
+      window.localStorage.setItem(FEED_STORAGE_KEY, JSON.stringify(capped));
+      window.dispatchEvent(new CustomEvent(FEED_CHANGED_EVENT, {detail: capped}));
+    } catch {
+      // ignore storage quota errors
+    }
+    const unread = capped.filter((i) => !i.read).length;
+    updateAppBadgeCount(unread);
+  }
+  return capped;
+}
+
+export function getUnreadNotificationCount(): number {
+  return getNotificationFeed().filter((i) => !i.read).length;
+}
+
+export function pushInAppNotification(item: {
+  id?: string;
+  category: NotificationCategory;
+  title: string;
+  body: string;
+  action?: NotificationActionTarget;
+  createdAtMs?: number;
+  read?: boolean;
+}): AppNotificationItem {
+  const id = item.id || `notif_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
+  const existing = getNotificationFeed();
+  if (existing.some((x) => x.id === id)) {
+    return existing.find((x) => x.id === id)!;
+  }
+  const entry: AppNotificationItem = {
+    id,
+    category: item.category,
+    title: item.title.slice(0, 100),
+    body: item.body.slice(0, 240),
+    createdAtMs: item.createdAtMs ?? Date.now(),
+    read: Boolean(item.read),
+    action: item.action,
+  };
+  writeNotificationFeed([entry, ...existing]);
+  return entry;
+}
+
+export function markNotificationRead(id: string): void {
+  const feed = getNotificationFeed();
+  const next = feed.map((item) => (item.id === id ? {...item, read: true} : item));
+  writeNotificationFeed(next);
+}
+
+export function markAllNotificationsRead(): void {
+  const feed = getNotificationFeed();
+  const next = feed.map((item) => ({...item, read: true}));
+  writeNotificationFeed(next);
+}
+
+export function clearNotificationFeed(): void {
+  writeNotificationFeed([]);
+}
+
+export function subscribeNotificationFeed(listener: (items: AppNotificationItem[]) => void): () => void {
+  if (typeof window === 'undefined') return () => undefined;
+  const onCustom = (e: Event) => {
+    const detail = (e as CustomEvent<AppNotificationItem[]>).detail;
+    listener(detail ?? getNotificationFeed());
+  };
+  const onStorage = (e: StorageEvent) => {
+    if (e.key === FEED_STORAGE_KEY) {
+      listener(getNotificationFeed());
+    }
+  };
+  window.addEventListener(FEED_CHANGED_EVENT, onCustom);
+  window.addEventListener('storage', onStorage);
+  return () => {
+    window.removeEventListener(FEED_CHANGED_EVENT, onCustom);
+    window.removeEventListener('storage', onStorage);
+  };
+}
+
+export function syncAdminAnnouncementsToFeed(announcements: AnnouncementDoc[]): void {
+  if (typeof window === 'undefined' || !Array.isArray(announcements) || announcements.length === 0) return;
+  try {
+    const rawSeen = window.localStorage.getItem(ANNOUNCEMENT_SEEN_KEY);
+    const seenIds = new Set<string>(rawSeen ? (JSON.parse(rawSeen) as string[]) : []);
+    let changed = false;
+
+    announcements.forEach((ann) => {
+      if (!ann.active) return;
+      const notifId = `ann_${ann.noteId}`;
+      if (!seenIds.has(ann.noteId)) {
+        seenIds.add(ann.noteId);
+        changed = true;
+        pushInAppNotification({
+          id: notifId,
+          category: 'ANNOUNCEMENT',
+          title: ann.title,
+          body: ann.body,
+          action: {tab: 'HOME', label: 'View Update'},
+        });
+      }
+    });
+
+    if (changed) {
+      window.localStorage.setItem(ANNOUNCEMENT_SEEN_KEY, JSON.stringify(Array.from(seenIds).slice(-80)));
+    }
+  } catch {
+    // ignore storage errors
+  }
+}
+
+export function seedDailyBriefingIfNeeded(ctx: NotificationLearnerContext): void {
+  if (typeof window === 'undefined') return;
+  try {
+    const todayKey = formatLocalDateKey();
+    const lastBriefingDate = window.localStorage.getItem(DAILY_BRIEFING_DATE_KEY);
+    if (lastBriefingDate === todayKey) return;
+    window.localStorage.setItem(DAILY_BRIEFING_DATE_KEY, todayKey);
+
+    const wotd = ctx.wordOfDay;
+    const lang = ctx.explainLanguage ?? 'ENGLISH';
+    const name = ctx.displayName?.trim() || 'Learner';
+    const pendingMistakes = ctx.pendingMistakesCount ?? 0;
+
+    if (wotd) {
+      const body =
+        lang === 'BENGALI'
+          ? `${name}, আজকের নতুন শব্দ "${wotd.word}" (${wotd.phonetic})${wotd.bengaliMeaning ? ` — ${wotd.bengaliMeaning}` : ''}। এখনই শুনে প্র্যাকটিস করো!`
+          : lang === 'HINDI'
+            ? `${name}, आज का शब्द "${wotd.word}" (${wotd.phonetic})${wotd.hindiMeaning ? ` — ${wotd.hindiMeaning}` : ''}। बोलने का अभ्यास करें!`
+            : `Today's Word: "${wotd.word}" (${wotd.phonetic}). Tap to listen and build a sentence!`;
+      pushInAppNotification({
+        id: `briefing_${todayKey}`,
+        category: 'WORD_OF_DAY',
+        title: `Word of the Day · ${wotd.word}`,
+        body,
+        action: {tab: 'PRACTICE', practiceModule: 'VOCABULARY', label: 'Learn Word'},
+      });
+    }
+
+    if (pendingMistakes > 0) {
+      pushInAppNotification({
+        id: `vault_nudge_${todayKey}`,
+        category: 'MISTAKE_REVIEW',
+        title: `${pendingMistakes} Mistake${pendingMistakes > 1 ? 's' : ''} Waiting in Vault`,
+        body:
+          lang === 'BENGALI'
+            ? `তোমার Mistake Vault-এ ${pendingMistakes}টি ভুল সেভ করা আছে—রিভিশন দিলে ইংরেজি আরও নিখুঁত হবে!`
+            : `You have ${pendingMistakes} saved slip${pendingMistakes > 1 ? 's' : ''} ready to review and mark as mastered.`,
+        action: {tab: 'PRACTICE', practiceModule: 'MISTAKE_VAULT', label: 'Open Vault'},
+      });
+    }
+  } catch {
+    // ignore storage errors
+  }
+}
+
+export function recordDailyPracticeCompleted(activitySummary?: string): void {
+  const todayKey = formatLocalDateKey();
+  const current = getReminderSettings();
+  const firstToday = current.practicedTodayDate !== todayKey;
+  saveReminderSettings({
+    practicedTodayDate: todayKey,
+    snoozeUntil: null,
+  });
+
+  if (firstToday && activitySummary) {
+    pushInAppNotification({
+      id: `daily_goal_done_${todayKey}`,
+      category: 'ACHIEVEMENT',
+      title: 'Daily Streak Protected!',
+      body: `Great job! ${activitySummary} — your streak is safe for today.`,
+      action: {tab: 'PROGRESS', label: 'View Progress'},
+      read: true,
+    });
+  }
+}
+
 export function subscribeInAppReminders(listener: (payload: PracticeReminderPayload) => void): () => void {
   if (typeof window === 'undefined') return () => undefined;
   const handler = (e: Event) => {
@@ -255,10 +841,21 @@ export function subscribeInAppReminders(listener: (payload: PracticeReminderPayl
   return () => window.removeEventListener(IN_APP_REMINDER_EVENT, handler);
 }
 
-export function subscribeOpenTutorFromNotification(listener: () => void): () => void {
+export function dispatchOpenTargetFromNotification(target: {tab?: AppTab; practiceModule?: PracticeModule}): void {
+  if (typeof window === 'undefined') return;
+  window.dispatchEvent(new CustomEvent(OPEN_TARGET_EVENT, {detail: target}));
+}
+
+export function subscribeOpenTargetFromNotification(
+  listener: (target: {tab?: AppTab; practiceModule?: PracticeModule}) => void,
+): () => void {
   if (typeof window === 'undefined') return () => undefined;
-  window.addEventListener(OPEN_TUTOR_EVENT, listener);
-  return () => window.removeEventListener(OPEN_TUTOR_EVENT, listener);
+  const handler = (e: Event) => {
+    const detail = (e as CustomEvent<{tab?: AppTab; practiceModule?: PracticeModule}>).detail;
+    listener(detail ?? {tab: 'TUTOR'});
+  };
+  window.addEventListener(OPEN_TARGET_EVENT, handler);
+  return () => window.removeEventListener(OPEN_TARGET_EVENT, handler);
 }
 
 export function getNotificationPermissionStatus(): NotificationPermissionState {
@@ -344,6 +941,8 @@ export async function requestNotificationPermission(): Promise<NotificationPermi
 
 export function playNotificationChime(): void {
   if (typeof window === 'undefined') return;
+  const settings = getReminderSettings();
+  if (!settings.soundEnabled) return;
   try {
     const AudioCtx =
       window.AudioContext ||
@@ -450,19 +1049,45 @@ export function snoozeDailyReminder(minutes: number = 15): ReminderSettings {
 export async function triggerPracticeNotification(options: {
   title?: string;
   body?: string;
+  category?: NotificationCategory;
+  tag?: string;
+  action?: NotificationActionTarget;
   isManualPreview?: boolean;
 } = {}): Promise<{osShown: boolean; inAppShown: boolean}> {
   const settings = getReminderSettings();
   const title = options.title || 'Daily English Practice Time';
   const body = (options.body || settings.customMessage || DEFAULT_REMINDER_MESSAGE).trim();
+  const category: NotificationCategory = options.category || 'DAILY_PRACTICE';
+  const action: NotificationActionTarget = options.action || {tab: 'TUTOR', label: 'Start Speaking'};
+  const tag = options.tag || 'speakmate-daily-practice';
+
+  const id = `trig_${Date.now()}_${Math.random().toString(36).slice(2, 5)}`;
   const payload: PracticeReminderPayload = {
+    id,
+    category,
     title,
     body,
     triggeredAt: Date.now(),
     isManualPreview: options.isManualPreview,
+    action,
   };
 
+  // Log into Notification Center Inbox cleanly
+  pushInAppNotification({
+    id,
+    category,
+    title,
+    body,
+    action,
+    createdAtMs: payload.triggeredAt,
+    read: false,
+  });
+
   playNotificationChime();
+
+  const deepUrl = action.practiceModule
+    ? `/?tab=${action.tab}&module=${action.practiceModule}`
+    : `/?tab=${action.tab}`;
 
   let osShown = false;
   if (getNotificationPermissionStatus() === 'granted') {
@@ -474,12 +1099,16 @@ export async function triggerPracticeNotification(options: {
       body,
       icon: '/pwa-192x192.png',
       badge: '/pwa-192x192.png',
-      tag: 'speakmate-daily-practice',
+      tag,
       renotify: true,
       vibrate: [200, 100, 200],
-      data: {url: '/?tab=TUTOR'},
+      data: {
+        url: deepUrl,
+        tab: action.tab,
+        practiceModule: action.practiceModule,
+      },
       actions: [
-        {action: 'practice', title: 'Start Speaking'},
+        {action: 'open', title: action.label},
         {action: 'snooze', title: 'Snooze 15m'},
       ],
     };
@@ -494,11 +1123,11 @@ export async function triggerPracticeNotification(options: {
           body,
           icon: '/pwa-192x192.png',
           badge: '/pwa-192x192.png',
-          tag: 'speakmate-daily-practice',
+          tag,
         });
         notif.onclick = () => {
           window.focus();
-          window.dispatchEvent(new CustomEvent(OPEN_TUTOR_EVENT));
+          dispatchOpenTargetFromNotification({tab: action.tab, practiceModule: action.practiceModule});
           notif.close();
         };
         osShown = true;
@@ -508,11 +1137,11 @@ export async function triggerPracticeNotification(options: {
         const notif = new window.Notification(title, {
           body,
           icon: '/pwa-192x192.png',
-          tag: 'speakmate-daily-practice',
+          tag,
         });
         notif.onclick = () => {
           window.focus();
-          window.dispatchEvent(new CustomEvent(OPEN_TUTOR_EVENT));
+          dispatchOpenTargetFromNotification({tab: action.tab, practiceModule: action.practiceModule});
           notif.close();
         };
         osShown = true;
@@ -549,45 +1178,99 @@ export function startDailyReminderScheduler(options?: {
 
     const now = new Date();
     const nowMs = now.getTime();
+    const todayKey = formatLocalDateKey(now);
+    const inQuiet = isWithinQuietHours(settings, now);
 
+    // 1. Active Snooze (respect user snooze even during quiet hours unless disabled)
     if (settings.snoozeUntil && nowMs >= settings.snoozeUntil) {
+      const copy = buildSmartReminderCopy('PRIMARY', settings);
       saveReminderSettings({
         snoozeUntil: null,
-        lastTriggeredDate: formatLocalDateKey(now),
+        lastTriggeredDate: todayKey,
         lastTriggeredAt: nowMs,
       });
       void triggerPracticeNotification({
-        title: 'Snoozed Reminder · SpeakMate AI',
-        body: settings.customMessage || DEFAULT_REMINDER_MESSAGE,
+        title: `Snoozed · ${copy.title}`,
+        body: copy.body,
+        category: copy.category,
+        tag: copy.tag,
+        action: copy.action,
       });
       return;
     }
 
-    const todayKey = formatLocalDateKey(now);
-    if (settings.lastTriggeredDate === todayKey) return;
-    if (!settings.days.includes(now.getDay())) return;
+    if (inQuiet) return;
 
-    const {hours, minutes} = parseTimeParts(settings.time);
-    const todayTarget = new Date(
-      now.getFullYear(),
-      now.getMonth(),
-      now.getDate(),
-      hours,
-      minutes,
-      0,
-      0,
-    );
+    // 2. Morning Spark slot (Word of the Day / Mistake Vault warm-up)
+    if (settings.morningSparkEnabled && settings.lastMorningDate !== todayKey) {
+      const {hours, minutes} = parseTimeParts(settings.morningSparkTime);
+      const morningTarget = new Date(now.getFullYear(), now.getMonth(), now.getDate(), hours, minutes, 0, 0);
+      // Fire if we're past morning time and before primary time
+      const primaryParts = parseTimeParts(settings.time);
+      const primaryTarget = new Date(
+        now.getFullYear(),
+        now.getMonth(),
+        now.getDate(),
+        primaryParts.hours,
+        primaryParts.minutes,
+        0,
+        0,
+      );
+      if (nowMs >= morningTarget.getTime() && nowMs < primaryTarget.getTime()) {
+        const copy = buildSmartReminderCopy('MORNING_SPARK', settings);
+        saveReminderSettings({lastMorningDate: todayKey});
+        void triggerPracticeNotification({
+          title: copy.title,
+          body: copy.body,
+          category: copy.category,
+          tag: copy.tag,
+          action: copy.action,
+        });
+        return;
+      }
+    }
 
-    if (nowMs >= todayTarget.getTime()) {
-      saveReminderSettings({
-        lastTriggeredDate: todayKey,
-        lastTriggeredAt: nowMs,
-        snoozeUntil: null,
-      });
-      void triggerPracticeNotification({
-        title: 'Daily English Practice Time',
-        body: settings.customMessage || DEFAULT_REMINDER_MESSAGE,
-      });
+    // 3. Primary Daily Reminder slot
+    if (settings.days.includes(now.getDay()) && settings.lastTriggeredDate !== todayKey) {
+      const {hours, minutes} = parseTimeParts(settings.time);
+      const todayTarget = new Date(now.getFullYear(), now.getMonth(), now.getDate(), hours, minutes, 0, 0);
+      if (nowMs >= todayTarget.getTime()) {
+        const copy = buildSmartReminderCopy('PRIMARY', settings);
+        saveReminderSettings({
+          lastTriggeredDate: todayKey,
+          lastTriggeredAt: nowMs,
+          snoozeUntil: null,
+        });
+        void triggerPracticeNotification({
+          title: copy.title,
+          body: copy.body,
+          category: copy.category,
+          tag: copy.tag,
+          action: copy.action,
+        });
+        return;
+      }
+    }
+
+    // 4. Streak Saver Evening Alert (ONLY fires if user hasn't practiced today!)
+    if (
+      settings.streakSaverEnabled &&
+      settings.practicedTodayDate !== todayKey &&
+      settings.lastStreakSaverDate !== todayKey
+    ) {
+      const {hours, minutes} = parseTimeParts(settings.streakSaverTime);
+      const saverTarget = new Date(now.getFullYear(), now.getMonth(), now.getDate(), hours, minutes, 0, 0);
+      if (nowMs >= saverTarget.getTime()) {
+        const copy = buildSmartReminderCopy('STREAK_SAVER', settings);
+        saveReminderSettings({lastStreakSaverDate: todayKey});
+        void triggerPracticeNotification({
+          title: copy.title,
+          body: copy.body,
+          category: copy.category,
+          tag: copy.tag,
+          action: copy.action,
+        });
+      }
     }
   };
 
@@ -618,8 +1301,13 @@ export function startDailyReminderScheduler(options?: {
   const onServiceWorkerMessage = (event: MessageEvent) => {
     const msg = event.data;
     if (!msg || typeof msg !== 'object') return;
-    if (msg.type === 'OPEN_TUTOR_FROM_NOTIFICATION') {
-      window.dispatchEvent(new CustomEvent(OPEN_TUTOR_EVENT));
+    if (msg.type === 'OPEN_TARGET_FROM_NOTIFICATION') {
+      dispatchOpenTargetFromNotification({
+        tab: msg.tab as AppTab | undefined,
+        practiceModule: msg.practiceModule as PracticeModule | undefined,
+      });
+    } else if (msg.type === 'OPEN_TUTOR_FROM_NOTIFICATION') {
+      dispatchOpenTargetFromNotification({tab: 'TUTOR'});
     } else if (msg.type === 'REMINDER_SNOOZED' && typeof msg.snoozeUntil === 'number') {
       saveReminderSettings({snoozeUntil: msg.snoozeUntil});
     }
@@ -628,8 +1316,6 @@ export function startDailyReminderScheduler(options?: {
     navigator.serviceWorker.addEventListener('message', onServiceWorkerMessage);
   }
 
-  // Request OS notification permission cleanly inside the user's first genuine tap/keypress
-  // (browsers block non-gesture Notification.requestPermission calls).
   let gestureListenerAttached = false;
   const onFirstUserGesture = () => {
     gestureListenerAttached = false;

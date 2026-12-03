@@ -6,8 +6,13 @@ import {
   CheckCircle2,
   Clock,
   ExternalLink,
+  Flame,
+  Moon,
   Send,
   ShieldAlert,
+  Sparkles,
+  Volume2,
+  VolumeX,
 } from 'lucide-react';
 import {useAuth} from '../contexts/AuthContext.tsx';
 import {
@@ -16,10 +21,12 @@ import {
   NotificationPermissionState,
   ReminderSettings,
   WEEKDAYS,
+  buildSmartReminderCopy,
   formatNextReminderSummary,
   formatTime12h,
   getNotificationPermissionStatus,
   getReminderSettings,
+  isPracticedToday,
   isRunningInEmbeddedFrame,
   requestNotificationPermission,
   saveReminderSettings,
@@ -59,6 +66,7 @@ export const DailyReminderCard: React.FC<DailyReminderCardProps> = ({onToast}) =
   const [nowTick, setNowTick] = useState(() => new Date());
   const [sendingNow, setSendingNow] = useState(false);
   const inIframe = isRunningInEmbeddedFrame();
+  const practicedToday = isPracticedToday(settings, nowTick);
 
   useEffect(() => {
     const unsub = subscribeReminderSettings((next) => {
@@ -101,8 +109,8 @@ export const DailyReminderCard: React.FC<DailyReminderCardProps> = ({onToast}) =
     syncToAccount(updated);
     onToast(
       nextEnabled
-        ? `Daily speaking reminder set for ${formatTime12h(updated.time)}.`
-        : 'Daily speaking reminder paused.',
+        ? `Smart daily reminders active for ${formatTime12h(updated.time)}.`
+        : 'Daily speaking reminders paused.',
     );
   };
 
@@ -115,7 +123,7 @@ export const DailyReminderCard: React.FC<DailyReminderCardProps> = ({onToast}) =
     const updated = saveReminderSettings({time: newTime, enabled: true});
     setSettings(updated);
     syncToAccount(updated);
-    onToast(`Reminder time updated to ${formatTime12h(updated.time)}.`);
+    onToast(`Primary reminder updated to ${formatTime12h(updated.time)}.`);
   };
 
   const handleToggleDay = (dayId: number) => {
@@ -142,7 +150,7 @@ export const DailyReminderCard: React.FC<DailyReminderCardProps> = ({onToast}) =
     const result = await requestNotificationPermission();
     setPermission(result);
     if (result === 'granted') {
-      onToast('OS & browser notifications enabled!');
+      onToast('OS & background notifications enabled!');
     } else if (result === 'denied') {
       onToast(
         inIframe
@@ -160,10 +168,10 @@ export const DailyReminderCard: React.FC<DailyReminderCardProps> = ({onToast}) =
     setSettings(updated);
     setMessageDraft(updated.customMessage);
     syncToAccount(updated);
-    onToast('Reminder message saved.');
+    onToast('Reminder note saved.');
   };
 
-  const handleSendNow = async () => {
+  const handleTestNotification = async (slot: 'PRIMARY' | 'STREAK_SAVER') => {
     if (sendingNow) return;
     setSendingNow(true);
     try {
@@ -171,15 +179,19 @@ export const DailyReminderCard: React.FC<DailyReminderCardProps> = ({onToast}) =
         const res = await requestNotificationPermission();
         setPermission(res);
       }
+      const copy = buildSmartReminderCopy(slot, settings);
       const {osShown} = await triggerPracticeNotification({
-        title: 'Daily English Practice Time',
-        body: messageDraft.trim() || DEFAULT_REMINDER_MESSAGE,
+        title: copy.title,
+        body: copy.body,
+        category: copy.category,
+        tag: `${copy.tag}-preview`,
+        action: copy.action,
         isManualPreview: true,
       });
       onToast(
         osShown
-          ? 'Native system notification + chime delivered!'
-          : 'Reminder alert + chime played in SpeakMate AI.',
+          ? 'System push alert + notification center entry delivered!'
+          : 'Alert delivered to your Notification Center & banner.',
       );
     } finally {
       setSendingNow(false);
@@ -191,9 +203,9 @@ export const DailyReminderCard: React.FC<DailyReminderCardProps> = ({onToast}) =
   return (
     <section
       id="daily-reminder-settings"
-      className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-6 space-y-5"
+      className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-6 space-y-6"
     >
-      {/* Header + Master Toggle */}
+      {/* Header + Master Switch */}
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div className="flex items-center gap-3">
           <div
@@ -207,11 +219,12 @@ export const DailyReminderCard: React.FC<DailyReminderCardProps> = ({onToast}) =
           </div>
           <div>
             <h2 className="font-display text-lg font-bold text-slate-900 dark:text-white">
-              Daily Practice Reminder
+              Smart Notification &amp; Reminder Studio
             </h2>
             <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
-              {user?.emailVerified ? 'Synced to your account & device · ' : 'Active on this device · '}
+              {user?.emailVerified ? 'Synced across account & device · ' : 'Device schedule · '}
               {nextSummary}
+              {practicedToday ? ' · Goal done today' : ''}
             </p>
           </div>
         </div>
@@ -221,24 +234,24 @@ export const DailyReminderCard: React.FC<DailyReminderCardProps> = ({onToast}) =
           role="switch"
           aria-checked={settings.enabled}
           onClick={() => void handleToggleEnabled()}
-          className={`min-h-[40px] px-4 rounded-xl text-xs font-bold flex items-center gap-2 cursor-pointer transition-colors ${
+          className={`min-h-[42px] px-4 rounded-xl text-xs font-bold flex items-center gap-2 cursor-pointer transition-colors ${
             settings.enabled
               ? 'bg-teal-600 hover:bg-teal-500 text-white'
               : 'border border-slate-300 dark:border-slate-700 text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800'
           }`}
         >
           <Bell className="w-3.5 h-3.5" />
-          {settings.enabled ? 'Reminder ON' : 'Enable Reminder'}
+          {settings.enabled ? 'Smart Alerts ON' : 'Enable Alerts'}
         </button>
       </div>
 
-      {/* Time Picker & Quick Presets */}
-      <div className="grid md:grid-cols-2 gap-4 pt-3 border-t border-slate-100 dark:border-slate-800">
+      {/* Primary Time & Active Days */}
+      <div className="grid md:grid-cols-2 gap-4 pt-4 border-t border-slate-100 dark:border-slate-800">
         <div className="space-y-2">
           <label className="block space-y-1.5">
             <span className="text-xs font-semibold text-slate-600 dark:text-slate-300 flex items-center gap-1.5">
               <Clock className="w-3.5 h-3.5 text-teal-500" />
-              Preferred Daily Time (Local Time)
+              Primary Speaking Practice Time
             </span>
             <input
               type="time"
@@ -268,11 +281,11 @@ export const DailyReminderCard: React.FC<DailyReminderCardProps> = ({onToast}) =
           </div>
         </div>
 
-        {/* Active Days Selector */}
+        {/* Practice Days */}
         <div className="space-y-2">
           <div className="flex items-center justify-between">
             <span className="text-xs font-semibold text-slate-600 dark:text-slate-300">
-              Practice Days
+              Weekly Practice Days
             </span>
             <div className="flex items-center gap-2 text-[11px] font-semibold">
               <button
@@ -318,10 +331,241 @@ export const DailyReminderCard: React.FC<DailyReminderCardProps> = ({onToast}) =
         </div>
       </div>
 
-      {/* Custom Reminder Message */}
+      {/* Multi-Slot Smart Engagement Channels */}
+      <div className="grid md:grid-cols-2 gap-3.5">
+        {/* Streak Saver Rescue */}
+        <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-950/70 p-4 space-y-3">
+          <div className="flex items-start justify-between gap-2">
+            <div className="flex items-start gap-2.5">
+              <div className="w-8 h-8 rounded-lg bg-amber-500/15 text-amber-600 dark:text-amber-400 flex items-center justify-center shrink-0">
+                <Flame className="w-4 h-4" />
+              </div>
+              <div>
+                <div className="text-xs font-bold text-slate-900 dark:text-white">
+                  Evening Streak Saver
+                </div>
+                <p className="text-[11px] text-slate-500 dark:text-slate-400 leading-snug mt-0.5">
+                  Reminds you before midnight only if you have not practiced yet today.
+                </p>
+              </div>
+            </div>
+            <button
+              type="button"
+              role="switch"
+              aria-checked={settings.streakSaverEnabled}
+              onClick={() => {
+                const updated = saveReminderSettings({
+                  streakSaverEnabled: !settings.streakSaverEnabled,
+                });
+                setSettings(updated);
+                onToast(
+                  updated.streakSaverEnabled
+                    ? 'Streak Saver rescue alert enabled.'
+                    : 'Streak Saver alert paused.',
+                );
+              }}
+              className={`min-h-[32px] px-3 rounded-lg text-[11px] font-bold cursor-pointer shrink-0 ${
+                settings.streakSaverEnabled
+                  ? 'bg-amber-500 text-slate-950'
+                  : 'border border-slate-300 dark:border-slate-700 text-slate-600 dark:text-slate-300'
+              }`}
+            >
+              {settings.streakSaverEnabled ? 'ON' : 'OFF'}
+            </button>
+          </div>
+          {settings.streakSaverEnabled && (
+            <label className="flex items-center justify-between gap-2 text-xs">
+              <span className="text-slate-600 dark:text-slate-300 font-medium">Rescue time</span>
+              <input
+                type="time"
+                value={settings.streakSaverTime}
+                onChange={(e) => {
+                  const updated = saveReminderSettings({streakSaverTime: e.target.value});
+                  setSettings(updated);
+                }}
+                className="min-h-[36px] px-2.5 rounded-lg bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 text-xs font-semibold text-slate-900 dark:text-white"
+              />
+            </label>
+          )}
+        </div>
+
+        {/* Morning Vocabulary / Mistake Spark */}
+        <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-950/70 p-4 space-y-3">
+          <div className="flex items-start justify-between gap-2">
+            <div className="flex items-start gap-2.5">
+              <div className="w-8 h-8 rounded-lg bg-indigo-500/15 text-indigo-600 dark:text-indigo-400 flex items-center justify-center shrink-0">
+                <Sparkles className="w-4 h-4" />
+              </div>
+              <div>
+                <div className="text-xs font-bold text-slate-900 dark:text-white">
+                  Morning Word &amp; Vault Spark
+                </div>
+                <p className="text-[11px] text-slate-500 dark:text-slate-400 leading-snug mt-0.5">
+                  Sends your Word of the Day or Mistake Vault revision nudge in the morning.
+                </p>
+              </div>
+            </div>
+            <button
+              type="button"
+              role="switch"
+              aria-checked={settings.morningSparkEnabled}
+              onClick={() => {
+                const updated = saveReminderSettings({
+                  morningSparkEnabled: !settings.morningSparkEnabled,
+                });
+                setSettings(updated);
+                onToast(
+                  updated.morningSparkEnabled
+                    ? 'Morning Word & Vault Spark enabled.'
+                    : 'Morning Spark paused.',
+                );
+              }}
+              className={`min-h-[32px] px-3 rounded-lg text-[11px] font-bold cursor-pointer shrink-0 ${
+                settings.morningSparkEnabled
+                  ? 'bg-indigo-600 text-white'
+                  : 'border border-slate-300 dark:border-slate-700 text-slate-600 dark:text-slate-300'
+              }`}
+            >
+              {settings.morningSparkEnabled ? 'ON' : 'OFF'}
+            </button>
+          </div>
+          {settings.morningSparkEnabled && (
+            <label className="flex items-center justify-between gap-2 text-xs">
+              <span className="text-slate-600 dark:text-slate-300 font-medium">Morning time</span>
+              <input
+                type="time"
+                value={settings.morningSparkTime}
+                onChange={(e) => {
+                  const updated = saveReminderSettings({morningSparkTime: e.target.value});
+                  setSettings(updated);
+                }}
+                className="min-h-[36px] px-2.5 rounded-lg bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 text-xs font-semibold text-slate-900 dark:text-white"
+              />
+            </label>
+          )}
+        </div>
+      </div>
+
+      {/* Quiet Hours, Sound & Smart Personalization */}
+      <div className="grid sm:grid-cols-3 gap-3 text-xs">
+        <div className="rounded-xl border border-slate-200 dark:border-slate-800 p-3.5 space-y-2">
+          <div className="flex items-center justify-between gap-2">
+            <span className="font-bold text-slate-900 dark:text-white flex items-center gap-1.5">
+              <Moon className="w-3.5 h-3.5 text-indigo-500" />
+              Quiet Hours
+            </span>
+            <button
+              type="button"
+              role="switch"
+              aria-checked={settings.quietHoursEnabled}
+              onClick={() =>
+                setSettings(saveReminderSettings({quietHoursEnabled: !settings.quietHoursEnabled}))
+              }
+              className={`px-2.5 py-1 rounded-md text-[11px] font-bold cursor-pointer ${
+                settings.quietHoursEnabled
+                  ? 'bg-teal-600 text-white'
+                  : 'border border-slate-300 dark:border-slate-700 text-slate-500'
+              }`}
+            >
+              {settings.quietHoursEnabled ? 'ON' : 'OFF'}
+            </button>
+          </div>
+          {settings.quietHoursEnabled ? (
+            <div className="flex items-center gap-1.5 text-[11px]">
+              <input
+                type="time"
+                value={settings.quietStart}
+                onChange={(e) => setSettings(saveReminderSettings({quietStart: e.target.value}))}
+                className="w-full min-h-[32px] px-2 rounded-lg bg-slate-50 dark:bg-slate-950 border border-slate-300 dark:border-slate-700 font-semibold"
+              />
+              <span className="text-slate-400">to</span>
+              <input
+                type="time"
+                value={settings.quietEnd}
+                onChange={(e) => setSettings(saveReminderSettings({quietEnd: e.target.value}))}
+                className="w-full min-h-[32px] px-2 rounded-lg bg-slate-50 dark:bg-slate-950 border border-slate-300 dark:border-slate-700 font-semibold"
+              />
+            </div>
+          ) : (
+            <p className="text-[11px] text-slate-500">Alerts can arrive anytime.</p>
+          )}
+        </div>
+
+        <button
+          type="button"
+          onClick={() => {
+            const updated = saveReminderSettings({soundEnabled: !settings.soundEnabled});
+            setSettings(updated);
+            onToast(updated.soundEnabled ? 'Notification chime enabled.' : 'Notification chime muted.');
+          }}
+          className="rounded-xl border border-slate-200 dark:border-slate-800 p-3.5 text-left flex items-center justify-between gap-2 hover:bg-slate-50 dark:hover:bg-slate-800/50 cursor-pointer"
+        >
+          <div>
+            <div className="font-bold text-slate-900 dark:text-white flex items-center gap-1.5">
+              {settings.soundEnabled ? (
+                <Volume2 className="w-3.5 h-3.5 text-teal-500" />
+              ) : (
+                <VolumeX className="w-3.5 h-3.5 text-slate-400" />
+              )}
+              Chime Sound
+            </div>
+            <div className="text-[11px] text-slate-500 mt-0.5">
+              {settings.soundEnabled ? 'Plays gentle D-A tone' : 'Silent alerts'}
+            </div>
+          </div>
+          <span
+            className={`px-2.5 py-1 rounded-md text-[11px] font-bold ${
+              settings.soundEnabled
+                ? 'bg-teal-600 text-white'
+                : 'border border-slate-300 dark:border-slate-700 text-slate-500'
+            }`}
+          >
+            {settings.soundEnabled ? 'ON' : 'OFF'}
+          </span>
+        </button>
+
+        <button
+          type="button"
+          onClick={() => {
+            const updated = saveReminderSettings({
+              smartPersonalizedCopy: !settings.smartPersonalizedCopy,
+            });
+            setSettings(updated);
+            onToast(
+              updated.smartPersonalizedCopy
+                ? 'Adaptive notifications tailored to your streak & language enabled.'
+                : 'Using static reminder message.',
+            );
+          }}
+          className="rounded-xl border border-slate-200 dark:border-slate-800 p-3.5 text-left flex items-center justify-between gap-2 hover:bg-slate-50 dark:hover:bg-slate-800/50 cursor-pointer"
+        >
+          <div>
+            <div className="font-bold text-slate-900 dark:text-white flex items-center gap-1.5">
+              <Sparkles className="w-3.5 h-3.5 text-indigo-500" />
+              Adaptive Coach Copy
+            </div>
+            <div className="text-[11px] text-slate-500 mt-0.5">
+              {settings.smartPersonalizedCopy
+                ? 'Uses your name, streak & native hints'
+                : 'Uses fixed custom note'}
+            </div>
+          </div>
+          <span
+            className={`px-2.5 py-1 rounded-md text-[11px] font-bold ${
+              settings.smartPersonalizedCopy
+                ? 'bg-indigo-600 text-white'
+                : 'border border-slate-300 dark:border-slate-700 text-slate-500'
+            }`}
+          >
+            {settings.smartPersonalizedCopy ? 'ON' : 'OFF'}
+          </span>
+        </button>
+      </div>
+
+      {/* Custom Reminder Note */}
       <div className="space-y-1.5">
         <label className="block text-xs font-semibold text-slate-600 dark:text-slate-300">
-          Reminder Message
+          Custom Reminder Note (optional override)
         </label>
         <div className="flex flex-wrap sm:flex-nowrap gap-2">
           <input
@@ -342,14 +586,14 @@ export const DailyReminderCard: React.FC<DailyReminderCardProps> = ({onToast}) =
         </div>
       </div>
 
-      {/* OS / Browser Notification Status */}
+      {/* OS Push Status & Test Lab */}
       <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950 p-3.5 flex flex-wrap items-center justify-between gap-3">
         <div className="flex items-center gap-2.5 text-xs">
           {permission === 'granted' ? (
             <>
               <CheckCircle2 className="w-4 h-4 text-emerald-500 shrink-0" />
               <span className="text-slate-700 dark:text-slate-200 font-medium">
-                Native OS &amp; background service-worker notifications enabled
+                OS lock-screen push, app icon badge &amp; background worker triggers enabled
               </span>
             </>
           ) : permission === 'denied' || inIframe ? (
@@ -357,22 +601,22 @@ export const DailyReminderCard: React.FC<DailyReminderCardProps> = ({onToast}) =
               <ShieldAlert className="w-4 h-4 text-amber-500 shrink-0" />
               <span className="text-slate-600 dark:text-slate-300">
                 {inIframe
-                  ? 'Embedded preview restricts OS notifications — open in a full browser tab for system push alerts'
-                  : 'Notifications blocked in browser settings — allow notifications from the site icon in your address bar'}
+                  ? 'Embedded preview restricts OS notifications — open in a full tab for lock-screen alerts'
+                  : 'Notifications blocked in browser settings — allow notifications from your address bar'}
               </span>
             </>
           ) : permission === 'unsupported' ? (
             <>
               <Bell className="w-4 h-4 text-teal-500 shrink-0" />
               <span className="text-slate-600 dark:text-slate-300">
-                Sound chime &amp; in-app practice alerts active on this browser
+                In-App Notification Center &amp; sound chime active on this browser
               </span>
             </>
           ) : (
             <>
               <Bell className="w-4 h-4 text-amber-500 shrink-0" />
               <span className="text-slate-700 dark:text-slate-200">
-                Allow browser notifications for native desktop &amp; mobile system alerts
+                Allow notifications to receive background streak savers &amp; daily alerts
               </span>
             </>
           )}
@@ -401,7 +645,15 @@ export const DailyReminderCard: React.FC<DailyReminderCardProps> = ({onToast}) =
           <button
             type="button"
             disabled={sendingNow}
-            onClick={() => void handleSendNow()}
+            onClick={() => void handleTestNotification('STREAK_SAVER')}
+            className="min-h-[38px] px-3 rounded-xl border border-amber-500/40 text-amber-700 dark:text-amber-300 hover:bg-amber-500/10 disabled:opacity-60 text-xs font-semibold flex items-center gap-1.5 cursor-pointer"
+          >
+            <Flame className="w-3.5 h-3.5" /> Test Streak Alert
+          </button>
+          <button
+            type="button"
+            disabled={sendingNow}
+            onClick={() => void handleTestNotification('PRIMARY')}
             className="min-h-[38px] px-3.5 rounded-xl bg-slate-900 dark:bg-teal-600 hover:opacity-90 disabled:opacity-60 text-white text-xs font-semibold flex items-center gap-1.5 cursor-pointer"
           >
             <Send className="w-3.5 h-3.5" />

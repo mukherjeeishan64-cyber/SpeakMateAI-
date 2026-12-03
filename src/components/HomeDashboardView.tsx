@@ -1,12 +1,15 @@
 import React, {useEffect, useMemo, useState} from 'react';
 import {
+  Activity,
   ArrowRight,
   Award,
   Bell,
   BellRing,
+  BookMarked,
   BookOpen,
   Flame,
   Globe,
+  HelpCircle,
   Megaphone,
   MessageSquare,
   Mic,
@@ -21,6 +24,7 @@ import {
   formatNextReminderSummary,
   formatTime12h,
   getReminderSettings,
+  isPracticedToday,
   subscribeReminderSettings,
 } from '../services/localNotificationService.ts';
 import {
@@ -140,19 +144,19 @@ export const HomeDashboardView: React.FC<HomeDashboardViewProps> = ({
               </button>
               <button
                 type="button"
-                onClick={() => onOpenPracticeModule('NATIVE_BRIDGE')}
+                onClick={() => onOpenPracticeModule('FLUENCY_XRAY')}
                 className="min-h-[44px] px-4 py-2.5 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white text-sm font-semibold flex items-center gap-2 cursor-pointer transition-colors shadow-sm"
               >
-                <Globe className="w-4 h-4" />
-                Say in Your Language → English
+                <Activity className="w-4 h-4" />
+                60s Fluency X-Ray
               </button>
               <button
                 type="button"
-                onClick={() => onOpenPracticeModule('COURSES')}
+                onClick={() => onOpenPracticeModule('QUIZZES')}
                 className="min-h-[44px] px-4 py-2.5 rounded-xl border border-slate-300 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-800 text-slate-800 dark:text-slate-100 text-sm font-medium flex items-center gap-2 cursor-pointer transition-colors"
               >
-                <BookOpen className="w-4 h-4 text-teal-600 dark:text-teal-400" />
-                Courses
+                <HelpCircle className="w-4 h-4 text-teal-600 dark:text-teal-400" />
+                1,000+ Quizzes
               </button>
               {!user && (
                 <button
@@ -212,28 +216,32 @@ export const HomeDashboardView: React.FC<HomeDashboardViewProps> = ({
         </section>
       )}
 
-      {/* Daily Practice Reminder Strip */}
+      {/* Smart Daily Engagement Strip */}
       <section className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 px-4 py-3.5 flex flex-wrap items-center justify-between gap-3">
         <div className="flex items-center gap-3 min-w-0">
           <div
             className={`w-9 h-9 rounded-xl flex items-center justify-center shrink-0 ${
-              reminderSettings.enabled
-                ? 'bg-teal-500/15 text-teal-600 dark:text-teal-400'
-                : 'bg-slate-100 dark:bg-slate-800 text-slate-500 dark:text-slate-400'
+              isPracticedToday(reminderSettings)
+                ? 'bg-emerald-500/15 text-emerald-600 dark:text-emerald-400'
+                : reminderSettings.enabled
+                  ? 'bg-teal-500/15 text-teal-600 dark:text-teal-400'
+                  : 'bg-slate-100 dark:bg-slate-800 text-slate-500 dark:text-slate-400'
             }`}
           >
             {reminderSettings.enabled ? <BellRing className="w-4 h-4" /> : <Bell className="w-4 h-4" />}
           </div>
           <div className="min-w-0">
             <div className="text-xs font-bold text-slate-900 dark:text-white truncate">
-              {reminderSettings.enabled
-                ? `Daily Reminder Active · ${formatTime12h(reminderSettings.time)}`
-                : 'Daily Speaking Reminder'}
+              {isPracticedToday(reminderSettings)
+                ? `Today's Goal Complete · Streak Protected`
+                : reminderSettings.enabled
+                  ? `Smart Reminders Active · ${formatTime12h(reminderSettings.time)}`
+                  : 'Daily Speaking Reminder'}
             </div>
             <div className="text-[11px] text-slate-500 dark:text-slate-400 truncate">
               {reminderSettings.enabled
-                ? formatNextReminderSummary(reminderSettings)
-                : 'Pick a daily time to stay consistent with spoken English practice'}
+                ? `${formatNextReminderSummary(reminderSettings)}${reminderSettings.streakSaverEnabled ? ` · Streak Saver ${formatTime12h(reminderSettings.streakSaverTime)}` : ''}`
+                : 'Pick a daily time & Streak Saver nudge to stay consistent'}
             </div>
           </div>
         </div>
@@ -249,7 +257,7 @@ export const HomeDashboardView: React.FC<HomeDashboardViewProps> = ({
           }}
           className="min-h-[36px] px-3.5 rounded-xl border border-slate-300 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-800 text-xs font-semibold text-slate-800 dark:text-slate-100 cursor-pointer shrink-0"
         >
-          {reminderSettings.enabled ? 'Edit Schedule' : 'Set Daily Time'}
+          {reminderSettings.enabled ? 'Notification Studio' : 'Set Smart Alerts'}
         </button>
       </section>
 
@@ -414,6 +422,22 @@ export const HomeDashboardView: React.FC<HomeDashboardViewProps> = ({
             >
               <Globe className="w-3.5 h-3.5" />
               Learn From বাংলা / हिन्दी → English
+            </button>
+            <button
+              type="button"
+              onClick={() => onOpenPracticeModule('MISTAKE_VAULT')}
+              className="min-h-[42px] px-3 py-2 rounded-xl bg-amber-500/10 hover:bg-amber-500/20 border border-amber-500/30 text-xs font-semibold text-amber-800 dark:text-amber-300 flex items-center gap-1.5 cursor-pointer"
+            >
+              <BookMarked className="w-3.5 h-3.5" />
+              Mistake Vault
+            </button>
+            <button
+              type="button"
+              onClick={() => onOpenPracticeModule('QUIZZES')}
+              className="min-h-[42px] px-3 py-2 rounded-xl bg-teal-500/10 hover:bg-teal-500/20 border border-teal-500/30 text-xs font-semibold text-teal-800 dark:text-teal-300 flex items-center gap-1.5 cursor-pointer"
+            >
+              <HelpCircle className="w-3.5 h-3.5" />
+              1,000+ Quizzes
             </button>
             <button
               type="button"

@@ -26,6 +26,7 @@ import {OperationType, auth, db, googleProvider, handleFirestoreError} from '../
 import {
   DEFAULT_REMINDER_MESSAGE,
   applySyncedReminderSettings,
+  recordDailyPracticeCompleted,
 } from '../services/localNotificationService.ts';
 import {
   getLocalOnboardingState,
@@ -767,6 +768,7 @@ export const AuthProvider: React.FC<{children: React.ReactNode}> = ({children}) 
           xpPoints: profile.xpPoints + (already ? 10 : 35),
           earnedBadges: Array.from(nextBadges),
         });
+        recordDailyPracticeCompleted('Completed a lesson');
       } catch (err) {
         handleFirestoreError(err, OperationType.WRITE, `users/${user.uid}/lesson_progress/${lessonId}`);
       }
@@ -795,6 +797,7 @@ export const AuthProvider: React.FC<{children: React.ReactNode}> = ({children}) 
           xpPoints: profile.xpPoints + xpEarned,
           earnedBadges: Array.from(nextBadges),
         });
+        recordDailyPracticeCompleted(`Scored ${score}/${total} on practice quiz`);
       } catch (err) {
         handleFirestoreError(err, OperationType.CREATE, `users/${user.uid}/quiz_attempts/${attemptId}`);
       }
@@ -825,6 +828,7 @@ export const AuthProvider: React.FC<{children: React.ReactNode}> = ({children}) 
           xpPoints: profile.xpPoints + 25,
           earnedBadges: Array.from(nextBadges),
         });
+        recordDailyPracticeCompleted(`Practiced speaking (${scenario})`);
       } catch (err) {
         handleFirestoreError(err, OperationType.CREATE, `users/${user.uid}/conversations/${sessionId}`);
       }

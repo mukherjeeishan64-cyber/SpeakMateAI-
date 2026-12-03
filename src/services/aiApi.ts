@@ -1,11 +1,14 @@
 import {auth} from '../firebase.ts';
 import {
   ExplainLanguage,
+  FluencyXrayResponse,
   GrammarCheckResponse,
   LearningLevel,
   NativeBridgeResponse,
   PronunciationFeedbackResponse,
+  TutorKnowledgeMode,
   TutorPersona,
+  TutorSpeedMode,
   TutorTurnMessage,
   VocabItem,
   VoiceGender,
@@ -64,6 +67,8 @@ export interface TutorApiReply {
   correctedSentence: string;
   grammarExplanation: string;
   naturalAlternative: string;
+  idiomTip?: string;
+  pronunciationTip?: string;
   suggestedReplies: string[];
 }
 
@@ -78,8 +83,80 @@ export function askAiTutor(params: {
   explainLanguage: ExplainLanguage;
   persona: TutorPersona;
   scenario: string;
+  speedMode?: TutorSpeedMode;
+  knowledgeMode?: TutorKnowledgeMode;
 }): Promise<TutorApiReply> {
-  return postJson<TutorApiReply>('/api/ai/tutor', params);
+  return postJson<TutorApiReply>('/api/ai/tutor', params, params.speedMode === 'FAST' ? 14000 : 22000);
+}
+
+export async function streamAiTutor(params: {
+  message: string;
+  history: TutorTurnMessage[];
+  level: LearningLevel;
+  explainLanguage: ExplainLanguage;
+  persona: TutorPersona;
+  scenario: string;
+  speedMode?: TutorSpeedMode;
+  knowledgeMode?: TutorKnowledgeMode;
+  onPartialReply?: (partialText: string) => void;
+}): Promise<TutorApiReply> {
+  const {onPartialReply, ...bodyPayload} = params;
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), params.speedMode === 'FAST' ? 18000 : 28000);
+  try {
+    const res = await fetch('/api/ai/tutor-stream', {
+      method: 'POST',
+      headers: await authHeaders(),
+      body: JSON.stringify(bodyPayload),
+      signal: controller.signal,
+    });
+    if (!res.ok || !res.body) {
+      return askAiTutor(bodyPayload);
+    }
+
+    const reader = res.body.getReader();
+    const decoder = new TextDecoder();
+    let buffer = '';
+    let finalPayload: TutorApiReply | null = null;
+    let streamError: string | null = null;
+
+    while (true) {
+      const {value, done} = await reader.read();
+      if (done) break;
+      buffer += decoder.decode(value, {stream: true});
+      const events = buffer.split('\n\n');
+      buffer = events.pop() || '';
+      for (const rawEvent of events) {
+        const line = rawEvent
+          .split('\n')
+          .find((l) => l.startsWith('data:'));
+        if (!line) continue;
+        try {
+          const parsed = JSON.parse(line.slice(5).trim()) as {
+            type?: string;
+            text?: string;
+            payload?: TutorApiReply;
+            error?: string;
+          };
+          if (parsed.type === 'partial_reply' && parsed.text) {
+            onPartialReply?.(parsed.text);
+          } else if (parsed.type === 'done' && parsed.payload) {
+            finalPayload = parsed.payload;
+          } else if (parsed.type === 'error' && parsed.error) {
+            streamError = parsed.error;
+          }
+        } catch {
+          // ignore malformed chunk
+        }
+      }
+    }
+
+    if (finalPayload) return finalPayload;
+    if (streamError) throw new Error(streamError);
+    return askAiTutor(bodyPayload);
+  } finally {
+    clearTimeout(timer);
+  }
 }
 
 export function askAiVoiceTurn(params: {
@@ -91,6 +168,8 @@ export function askAiVoiceTurn(params: {
   explainLanguage: ExplainLanguage;
   persona: TutorPersona;
   scenario: string;
+  speedMode?: TutorSpeedMode;
+  knowledgeMode?: TutorKnowledgeMode;
 }): Promise<VoiceTurnReply> {
   return postJson<VoiceTurnReply>('/api/ai/voice-turn', params, 24000);
 }
@@ -104,7 +183,7 @@ export function synthesizeTutorSpeech(params: {
   voiceGender: VoiceGender;
   persona: TutorPersona;
 }): Promise<{audioBase64: string; mimeType: string; voiceName: string}> {
-  return postJson('/api/ai/tts', params, 9500, false);
+  return postJson('/api/ai/tts', params, 6500, false);
 }
 
 export function checkGrammarWithAi(params: {
@@ -139,6 +218,17 @@ export function translateNativeToEnglish(params: {
   nativeLanguage: ExplainLanguage;
 }): Promise<NativeBridgeResponse> {
   return postJson<NativeBridgeResponse>('/api/ai/native-bridge', params, 18000);
+}
+
+export function analyzeFluencyXray(params: {
+  audioBase64?: string;
+  mimeType?: string;
+  fallbackText?: string;
+  durationSec: number;
+  explainLanguage: ExplainLanguage;
+  topicPrompt: string;
+}): Promise<FluencyXrayResponse> {
+  return postJson<FluencyXrayResponse>('/api/ai/fluency-xray', params, 28000);
 }
 
 export function blobToBase64(blob: Blob): Promise<string> {
@@ -281,17 +371,24 @@ export async function playTutorAudio(params: {
   voiceGender: VoiceGender;
   persona: TutorPersona;
   speed: number;
+  preferInstantVoice?: boolean;
   onStart?: () => void;
   onEnd?: () => void;
   onAudioCreated?: (audio: HTMLAudioElement | null) => void;
 }): Promise<void> {
-  const {text, voiceGender, persona, speed, onStart, onEnd, onAudioCreated} = params;
+  const {text, voiceGender, persona, speed, preferInstantVoice, onStart, onEnd, onAudioCreated} = params;
   const cleanText = text.trim();
   if (!cleanText) {
     onEnd?.();
     return;
   }
   onStart?.();
+
+  if (preferInstantVoice) {
+    if (speakWithBrowserSynthesis(cleanText, voiceGender, speed, onEnd)) {
+      return;
+    }
+  }
 
   if (Date.now() < ttsClientCooldownUntil) {
     if (!speakWithBrowserSynthesis(cleanText, voiceGender, speed, onEnd)) {

@@ -1,5 +1,7 @@
 import React, {useEffect, useRef, useState} from 'react';
 import {
+  BookMarked,
+  Brain,
   CheckCircle2,
   Lock,
   Mic,
@@ -11,17 +13,20 @@ import {
   Square,
   Volume2,
   VolumeX,
+  Zap,
 } from 'lucide-react';
 import femaleCoachImg from '../assets/images/speakmate_coach_female_1796110805322.jpg';
 import maleCoachImg from '../assets/images/speakmate_coach_male_1796110805066.jpg';
 import {useAuth} from '../contexts/AuthContext.tsx';
 import {
-  askAiTutor,
   askAiVoiceTurn,
   blobToBase64,
   playTutorAudio,
+  streamAiTutor,
   unlockBrowserAudio,
 } from '../services/aiApi.ts';
+import {recordDailyPracticeCompleted} from '../services/localNotificationService.ts';
+import {addMistakeToVault} from '../services/mistakeVaultService.ts';
 import {getLocalOnboardingState} from '../services/onboardingService.ts';
 import {SpeechCaptureSession} from '../utils/audioRecorder.ts';
 import {CONVERSATION_SCENARIOS} from '../shared/curriculumData.ts';
@@ -29,7 +34,9 @@ import {SUPPORTED_LANGUAGES, getLanguageMeta} from '../shared/languages.ts';
 import {
   ExplainLanguage,
   LearningLevel,
+  TutorKnowledgeMode,
   TutorPersona,
+  TutorSpeedMode,
   TutorTurnMessage,
   VoiceGender,
 } from '../shared/speakmateTypes.ts';
@@ -54,6 +61,15 @@ const QUICK_LANGUAGES: {id: ExplainLanguage; label: string}[] = [
   {id: 'ENGLISH', label: 'English'},
   {id: 'BENGALI', label: 'বাংলা'},
   {id: 'HINDI', label: 'हिन्दी'},
+];
+
+const KNOWLEDGE_MODES: {id: TutorKnowledgeMode; label: string; desc: string}[] = [
+  {id: 'GENERAL_FLUENCY', label: 'Daily Fluency', desc: 'Everyday expressions & natural rhythm'},
+  {id: 'GRAMMAR_SURGEON', label: 'Grammar Surgeon', desc: 'Deep tense, article & L1 slip fixes'},
+  {id: 'INTERVIEW_CAREER', label: 'Job Interview Pro', desc: 'STAR structure & leadership verbs'},
+  {id: 'IELTS_EXAMINER', label: 'IELTS Band 8+', desc: 'Complex clauses & high-band vocab'},
+  {id: 'IDIOMS_NATIVE', label: 'Idioms & Phrasals', desc: 'Sound like a confident native speaker'},
+  {id: 'OFFICE_EMAIL_PRO', label: 'Office & Business', desc: 'Meetings, clients & polite diplomacy'},
 ];
 
 export const AiTutorView: React.FC<AiTutorViewProps> = ({
@@ -84,6 +100,8 @@ export const AiTutorView: React.FC<AiTutorViewProps> = ({
   const [selectedScenarioId, setSelectedScenarioId] = useState<string>(
     initialScenarioId || CONVERSATION_SCENARIOS[0].id,
   );
+  const [speedMode, setSpeedMode] = useState<TutorSpeedMode>('FAST');
+  const [knowledgeMode, setKnowledgeMode] = useState<TutorKnowledgeMode>('GENERAL_FLUENCY');
 
   const [sessionActive, setSessionActive] = useState(false);
   const [sessionStartedAt, setSessionStartedAt] = useState<number>(Date.now());
@@ -151,7 +169,7 @@ export const AiTutorView: React.FC<AiTutorViewProps> = ({
     setSpeaking(false);
   };
 
-  const speakText = async (text: string) => {
+  const speakText = async (text: string, instantOverride?: boolean) => {
     if (activeAudioRef.current) {
       activeAudioRef.current.pause();
       activeAudioRef.current = null;
@@ -163,6 +181,7 @@ export const AiTutorView: React.FC<AiTutorViewProps> = ({
         voiceGender,
         persona,
         speed: voiceSpeed,
+        preferInstantVoice: instantOverride ?? speedMode === 'FAST',
         onStart: () => setSpeaking(true),
         onEnd: () => setSpeaking(false),
         onAudioCreated: (a) => {
@@ -208,6 +227,9 @@ export const AiTutorView: React.FC<AiTutorViewProps> = ({
       setRecording(false);
     }
     setSessionActive(false);
+    if (messages.length >= 2) {
+      recordDailyPracticeCompleted(`Practiced ${selectedScenario.title} with AI Coach`);
+    }
     if (messages.length >= 2 && user && user.emailVerified) {
       const elapsedMin = Math.max(1, Math.round((Date.now() - sessionStartedAt) / 60000));
       const lastTurn = messages[messages.length - 1]?.text || selectedScenario.title;
@@ -226,40 +248,71 @@ export const AiTutorView: React.FC<AiTutorViewProps> = ({
       setSessionActive(true);
     }
 
+    const now = Date.now();
     const userMsg: TutorTurnMessage = {
-      id: `usr_${Date.now()}`,
+      id: `usr_${now}`,
       role: 'user',
       text: clean,
-      timestampMs: Date.now(),
+      timestampMs: now,
     };
+    const streamMsgId = `ai_${now + 1}`;
+    const placeholderAssistant: TutorTurnMessage = {
+      id: streamMsgId,
+      role: 'assistant',
+      text: '',
+      timestampMs: now + 1,
+    };
+
     const nextHistory = [...messages, userMsg];
-    setMessages(nextHistory);
+    setMessages([...nextHistory, placeholderAssistant]);
     setInputText('');
     setThinking(true);
 
     try {
-      const ai = await askAiTutor({
+      const ai = await streamAiTutor({
         message: clean,
         history: nextHistory,
         level,
         explainLanguage,
         persona,
         scenario: selectedScenario.title,
+        speedMode,
+        knowledgeMode,
+        onPartialReply: (partialText) => {
+          setMessages((prev) =>
+            prev.map((m) => (m.id === streamMsgId ? {...m, text: partialText} : m)),
+          );
+        },
       });
 
-      const assistantMsg: TutorTurnMessage = {
-        id: `ai_${Date.now()}`,
-        role: 'assistant',
-        text: ai.reply,
-        hasMistake: ai.hasMistake,
-        correctedSentence: ai.correctedSentence,
-        grammarExplanation: ai.grammarExplanation,
-        naturalAlternative: ai.naturalAlternative,
-        suggestedReplies: ai.suggestedReplies,
-        timestampMs: Date.now(),
-      };
-      setMessages((prev) => [...prev, assistantMsg]);
+      setMessages((prev) =>
+        prev.map((m) =>
+          m.id === streamMsgId
+            ? {
+                ...m,
+                text: ai.reply,
+                hasMistake: ai.hasMistake,
+                correctedSentence: ai.correctedSentence,
+                grammarExplanation: ai.grammarExplanation,
+                naturalAlternative: ai.naturalAlternative,
+                idiomTip: ai.idiomTip,
+                pronunciationTip: ai.pronunciationTip,
+                suggestedReplies: ai.suggestedReplies,
+              }
+            : m,
+        ),
+      );
       setThinking(false);
+      recordDailyPracticeCompleted(`Practiced ${selectedScenario.title} with AI Tutor`);
+
+      if (ai.hasMistake && ai.correctedSentence) {
+        addMistakeToVault(user?.uid, {
+          original: clean,
+          corrected: ai.correctedSentence,
+          explanation: ai.grammarExplanation || ai.naturalAlternative || 'Practice repeating the natural version aloud.',
+          source: 'TUTOR',
+        });
+      }
 
       if (autoSpeak) {
         const spokenParts = [ai.reply];
@@ -269,6 +322,7 @@ export const AiTutorView: React.FC<AiTutorViewProps> = ({
         void speakText(spokenParts.join(' '));
       }
     } catch (err) {
+      setMessages((prev) => prev.filter((m) => m.id !== streamMsgId || m.text.trim().length > 0));
       onToast(err instanceof Error ? err.message : 'AI Tutor could not respond.');
     } finally {
       setThinking(false);
@@ -310,6 +364,8 @@ export const AiTutorView: React.FC<AiTutorViewProps> = ({
           explainLanguage,
           persona,
           scenario: selectedScenario.title,
+          speedMode,
+          knowledgeMode,
         });
 
         const heard = (ai.transcript || fallbackText).trim();
@@ -336,11 +392,23 @@ export const AiTutorView: React.FC<AiTutorViewProps> = ({
           correctedSentence: ai.correctedSentence,
           grammarExplanation: ai.grammarExplanation,
           naturalAlternative: ai.naturalAlternative,
+          idiomTip: ai.idiomTip,
+          pronunciationTip: ai.pronunciationTip,
           suggestedReplies: ai.suggestedReplies,
           timestampMs: now + 1,
         };
         setMessages((prev) => [...prev, userMsg, assistantMsg]);
         setThinking(false);
+        recordDailyPracticeCompleted(`Spoke with AI Tutor (${selectedScenario.title})`);
+
+        if (ai.hasMistake && ai.correctedSentence) {
+          addMistakeToVault(user?.uid, {
+            original: heard,
+            corrected: ai.correctedSentence,
+            explanation: ai.grammarExplanation || ai.naturalAlternative || 'Repeat aloud cleanly.',
+            source: 'TUTOR',
+          });
+        }
 
         if (autoSpeak) {
           const spokenParts = [ai.reply];
@@ -421,6 +489,56 @@ export const AiTutorView: React.FC<AiTutorViewProps> = ({
               )}
             </div>
           </div>
+        </div>
+
+        {/* Reply Speed & Specialist Knowledge Brain */}
+        <div className="space-y-3">
+          <div className="text-xs font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400">
+            Reply Speed &amp; Knowledge Mode
+          </div>
+          <div className="grid grid-cols-2 gap-2">
+            <button
+              type="button"
+              onClick={() => setSpeedMode('FAST')}
+              className={`min-h-[42px] px-2.5 py-2 rounded-xl border text-left cursor-pointer transition-colors ${
+                speedMode === 'FAST'
+                  ? 'border-teal-500 bg-teal-500/10 text-teal-800 dark:text-teal-200'
+                  : 'border-slate-200 dark:border-slate-800 text-slate-600 dark:text-slate-300'
+              }`}
+            >
+              <div className="text-xs font-semibold flex items-center gap-1">
+                <Zap className="w-3.5 h-3.5 text-amber-500" /> Fast Reply
+              </div>
+              <div className="text-[10px] opacity-80">Live streaming &lt;1s</div>
+            </button>
+            <button
+              type="button"
+              onClick={() => setSpeedMode('DEEP')}
+              className={`min-h-[42px] px-2.5 py-2 rounded-xl border text-left cursor-pointer transition-colors ${
+                speedMode === 'DEEP'
+                  ? 'border-indigo-500 bg-indigo-500/10 text-indigo-800 dark:text-indigo-200'
+                  : 'border-slate-200 dark:border-slate-800 text-slate-600 dark:text-slate-300'
+              }`}
+            >
+              <div className="text-xs font-semibold flex items-center gap-1">
+                <Brain className="w-3.5 h-3.5 text-indigo-500" /> Deep Coach
+              </div>
+              <div className="text-[10px] opacity-80">Rich nuance &amp; neural voice</div>
+            </button>
+          </div>
+
+          <select
+            value={knowledgeMode}
+            onChange={(e) => setKnowledgeMode(e.target.value as TutorKnowledgeMode)}
+            aria-label="Choose AI specialist knowledge mode"
+            className="w-full min-h-[42px] px-3 rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 text-xs font-medium text-slate-900 dark:text-slate-100"
+          >
+            {KNOWLEDGE_MODES.map((km) => (
+              <option key={km.id} value={km.id}>
+                {km.label} — {km.desc}
+              </option>
+            ))}
+          </select>
         </div>
 
         {/* Persona Selection */}
@@ -705,44 +823,69 @@ export const AiTutorView: React.FC<AiTutorViewProps> = ({
                       : 'bg-slate-100 dark:bg-slate-800 text-slate-900 dark:text-slate-100 rounded-bl-sm'
                   }`}
                 >
-                  <p>{msg.text}</p>
-                  {msg.role === 'assistant' && (
+                  <p>{msg.text || (thinking ? 'Typing fast...' : '')}</p>
+                  {msg.role === 'assistant' && msg.text && (
                     <button
                       type="button"
-                      onClick={() => speakText(msg.text)}
+                      onClick={() => speakText(msg.text, false)}
                       className="mt-2 inline-flex items-center gap-1 text-[11px] font-semibold text-teal-700 dark:text-teal-300 hover:underline cursor-pointer"
                     >
-                      <Volume2 className="w-3.5 h-3.5" /> Replay Voice
+                      <Volume2 className="w-3.5 h-3.5" /> Replay HD Voice
                     </button>
                   )}
                 </div>
 
-                {/* Inline Grammar & Native-to-English Correction Card */}
-                {msg.role === 'assistant' && msg.hasMistake && msg.correctedSentence && (
-                  <div className="max-w-[85%] rounded-2xl border border-amber-500/35 bg-amber-500/10 p-3.5 text-xs space-y-1.5">
-                    <div className="flex flex-wrap items-center justify-between gap-2">
-                      <div className="font-semibold text-amber-800 dark:text-amber-300 flex items-center gap-1.5">
-                        <CheckCircle2 className="w-4 h-4 shrink-0" />
-                        <span>Say in English: "{msg.correctedSentence}"</span>
-                      </div>
-                      <button
-                        type="button"
-                        onClick={() => speakText(msg.correctedSentence || '')}
-                        className="px-2 py-1 rounded-lg bg-amber-500/20 hover:bg-amber-500/30 text-amber-900 dark:text-amber-200 text-[11px] font-semibold inline-flex items-center gap-1 cursor-pointer"
-                      >
-                        <Volume2 className="w-3 h-3" /> Hear
-                      </button>
+                {/* Inline Grammar, Idiom & Pronunciation Coaching Card */}
+                {msg.role === 'assistant' &&
+                  ((msg.hasMistake && msg.correctedSentence) || msg.idiomTip || msg.pronunciationTip) && (
+                    <div
+                      className={`max-w-[85%] rounded-2xl border p-3.5 text-xs space-y-1.5 ${
+                        msg.hasMistake && msg.correctedSentence
+                          ? 'border-amber-500/35 bg-amber-500/10'
+                          : 'border-teal-500/30 bg-teal-500/10'
+                      }`}
+                    >
+                      {msg.hasMistake && msg.correctedSentence && (
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <div className="font-semibold text-amber-800 dark:text-amber-300 flex items-center gap-1.5">
+                            <CheckCircle2 className="w-4 h-4 shrink-0" />
+                            <span>Say in English: "{msg.correctedSentence}"</span>
+                          </div>
+                          <button
+                            type="button"
+                            onClick={() => speakText(msg.correctedSentence || '', false)}
+                            className="px-2 py-1 rounded-lg bg-amber-500/20 hover:bg-amber-500/30 text-amber-900 dark:text-amber-200 text-[11px] font-semibold inline-flex items-center gap-1 cursor-pointer"
+                          >
+                            <Volume2 className="w-3 h-3" /> Hear
+                          </button>
+                        </div>
+                      )}
+                      {msg.grammarExplanation && (
+                        <p className="text-slate-700 dark:text-slate-200">{msg.grammarExplanation}</p>
+                      )}
+                      {msg.naturalAlternative && (
+                        <p className="text-slate-600 dark:text-slate-300">
+                          <span className="font-semibold">Natural phrasing:</span> {msg.naturalAlternative}
+                        </p>
+                      )}
+                      {msg.idiomTip && (
+                        <p className="text-indigo-800 dark:text-indigo-300">
+                          <span className="font-semibold">Pro Idiom / Phrase:</span> {msg.idiomTip}
+                        </p>
+                      )}
+                      {msg.pronunciationTip && (
+                        <p className="text-teal-800 dark:text-teal-300">
+                          <span className="font-semibold">Pronunciation Focus:</span> {msg.pronunciationTip}
+                        </p>
+                      )}
+                      {msg.hasMistake && msg.correctedSentence && (
+                        <div className="pt-1 flex items-center gap-1 text-[11px] text-slate-500 dark:text-slate-400">
+                          <BookMarked className="w-3 h-3 text-amber-600 dark:text-amber-400" />
+                          <span>Saved to Mistake Vault for quick audio review</span>
+                        </div>
+                      )}
                     </div>
-                    {msg.grammarExplanation && (
-                      <p className="text-slate-700 dark:text-slate-200">{msg.grammarExplanation}</p>
-                    )}
-                    {msg.naturalAlternative && (
-                      <p className="text-slate-600 dark:text-slate-300">
-                        <span className="font-semibold">Natural phrasing:</span> {msg.naturalAlternative}
-                      </p>
-                    )}
-                  </div>
-                )}
+                  )}
 
                 {/* Clickable Suggested Replies */}
                 {msg.role === 'assistant' && msg.suggestedReplies && msg.suggestedReplies.length > 0 && (
@@ -766,8 +909,8 @@ export const AiTutorView: React.FC<AiTutorViewProps> = ({
 
           {thinking && (
             <div className="flex items-center gap-2 text-xs text-slate-500 dark:text-slate-400">
-              <span className="w-2 h-2 rounded-full bg-teal-500 animate-ping" />
-              SpeakMate AI is preparing your response...
+              <Sparkles className="w-3.5 h-3.5 text-teal-500" />
+              SpeakMate AI is coaching...
             </div>
           )}
           <div ref={scrollBottomRef} />

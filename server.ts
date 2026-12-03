@@ -155,7 +155,7 @@ async function generateTextWithFallback(
     try {
       await paceGeminiCall();
       const config = buildConfigForModel(model);
-      const timeoutMs = model === 'gemini-3.1-flash-lite' ? 7500 : 9500;
+      const timeoutMs = model === 'gemini-3.1-flash-lite' ? 6500 : 9500;
       const result = await withTimeout(
         ai.models.generateContent({
           ...params,
@@ -360,7 +360,28 @@ function getExplainLanguageInfo(code: string): {name: string; scriptLabel: strin
   return LANGUAGE_DISPLAY_NAMES[code.toUpperCase()] || LANGUAGE_DISPLAY_NAMES.ENGLISH;
 }
 
-function buildTutorSystemInstruction(persona: string, level: string, explainLanguage: string): string {
+const KNOWLEDGE_MODE_DIRECTIVES: Record<string, string> = {
+  GENERAL_FLUENCY:
+    'Coach Mode (General Fluency): Prioritize natural everyday spoken phrasing, phrasal verbs, conversational flow, and warm encouraging corrections.',
+  GRAMMAR_SURGEON:
+    'Coach Mode (Grammar Surgeon): Diagnose exact tense, auxiliary, preposition, article, and L1-transfer slips ("I am agree", "discuss about", "revert back", uncountables). State the exact rule clearly.',
+  INTERVIEW_CAREER:
+    'Coach Mode (Job Interview & Career): Elevate answers toward STAR structure (Situation-Task-Action-Result), executive action verbs (diagnosed, led, streamlined, delivered), and concise impact under 60 seconds.',
+  IELTS_EXAMINER:
+    'Coach Mode (IELTS Speaking Band 8 Coach): Evaluate coherence, lexical resource, idiomatic range, and complex clauses; suggest Band 8+ linking phrases ("Having said that", "Broadly speaking").',
+  IDIOMS_NATIVE:
+    'Coach Mode (Idioms & Native Expressions): Teach high-frequency modern idioms, natural contractions, and conversational softeners so the learner sounds like a fluent speaker.',
+  OFFICE_EMAIL_PRO:
+    'Coach Mode (Office & Business Pro): Coach diplomatic disagreement, crisp meeting updates, client empathy, and polite professional requests.',
+};
+
+function buildTutorSystemInstruction(
+  persona: string,
+  level: string,
+  explainLanguage: string,
+  knowledgeMode = 'GENERAL_FLUENCY',
+  speedMode = 'FAST',
+): string {
   const personaDirective =
     persona === 'PROFESSIONAL'
       ? 'Role: SpeakMate Professional English Teacher. Polite, structured, formal English with exact rules.'
@@ -370,29 +391,39 @@ function buildTutorSystemInstruction(persona: string, level: string, explainLang
 
   const levelDirective =
     level === 'BEGINNER'
-      ? 'Level (BEGINNER): Use short 5-10 word sentences and everyday vocabulary.'
+      ? 'Level (BEGINNER / CEFR A1-A2): Use short 5-10 word sentences and everyday vocabulary.'
       : level === 'ELEMENTARY'
-        ? 'Level (ELEMENTARY): Clear everyday English focusing on tenses, articles, and prepositions.'
+        ? 'Level (ELEMENTARY / CEFR A2-B1): Clear everyday English focusing on tenses, articles, and prepositions.'
         : level === 'INTERMEDIATE'
-          ? 'Level (INTERMEDIATE): Natural storytelling, connectors, and polite expressions.'
-          : 'Level (ADVANCED): Executive fluency, concise formal phrasing, and vivid vocabulary.';
+          ? 'Level (INTERMEDIATE / CEFR B1-B2): Natural storytelling, connectors, phrasal verbs, and polite expressions.'
+          : 'Level (ADVANCED / CEFR C1-C2): Executive fluency, concise formal phrasing, nuanced idioms, and vivid vocabulary.';
+
+  const specialistDirective =
+    KNOWLEDGE_MODE_DIRECTIVES[knowledgeMode.toUpperCase()] || KNOWLEDGE_MODE_DIRECTIVES.GENERAL_FLUENCY;
+
+  const speedDirective =
+    speedMode === 'DEEP'
+      ? 'Depth Mode (DEEP): Provide thorough yet clear coaching—include a crisp grammar nuance, a stronger natural alternative, a useful idiom/collocation tip, and a specific pronunciation/word-stress tip.'
+      : 'Speed Mode (FAST): Keep "reply" super crisp (1-2 short energetic spoken sentences + 1 short question) and keep tips punchy (under 18 words each) for sub-second speed.';
 
   const langInfo = getExplainLanguageInfo(explainLanguage);
   const explainDirective =
     explainLanguage === 'ENGLISH'
-      ? 'Write "grammarExplanation" in brief simple English.'
+      ? 'Write "grammarExplanation" in clear, learner-friendly English.'
       : `You are expertly trained in ${langInfo.name}, Bengali, Banglish, Hindi, Hinglish, Urdu, Marathi, Tamil, Telugu, Gujarati, Punjabi, Nepali, Arabic, Indonesian, Spanish, and French. Write "grammarExplanation" strictly in ${langInfo.scriptLabel} (1-2 crisp sentences, keeping English phrases in English).`;
 
   const nativeBridgeRule =
-    'If the learner uses Bengali/Banglish, Hindi/Hinglish, or any non-English language, understand their intent immediately, set hasMistake=true, put the natural spoken English in "correctedSentence", speak it warmly in "reply" (1-2 short sentences + 1 short question), and explain in "grammarExplanation" with native-script pronunciation.';
+    'If the learner uses Bengali/Banglish, Hindi/Hinglish, or any non-English language, understand their intent immediately, set hasMistake=true, put the natural spoken English in "correctedSentence", speak it warmly in "reply", and explain in "grammarExplanation" with native-script pronunciation.';
 
   const trainingExamples = [
+    'Deep L1-Interference Radar (auto-catch): "I am agree", "discuss about", "revert back", "passed out from college", "cousin brother/sister", "repeat again", "open the light/fan", "informations/advices/luggages".',
+    'Always populate "idiomTip" (1 practical phrase/idiom related to the topic) and "pronunciationTip" (1 word-stress or sound contrast tip relevant to the turn).',
     'Quick guide:',
     '- "আমি কাল অফিসে যাব" / "Ami kal office jabo" (BENGALI) -> reply: "Great! Say: I will go to the office tomorrow. Will you go early?", hasMistake: true, correctedSentence: "I will go to the office tomorrow.", grammarExplanation: "\'I will go to the office tomorrow\' (উচ্চারণ: আই উইল গো টু দ্য অফিস টুমরো)। ভবিষ্যতের কাজের জন্য \'will\' বসে।"',
     '- "मुझे अंग्रेज़ी सीखना है" / "Mujhe English sikhna hai" (HINDI) -> reply: "Awesome! Say: I want to learn English. What topic do you like?", hasMistake: true, correctedSentence: "I want to learn English.", grammarExplanation: "\'I want to learn English\' (उच्चारण: आई वॉन्ट टू लर्न इंग्लिश)। इच्छा बताने के लिए \'I want to\' लगाएं।"',
   ].join('\n');
 
-  return `${personaDirective}\n${levelDirective}\n${explainDirective}\n${nativeBridgeRule}\n${trainingExamples}`;
+  return `${personaDirective}\n${levelDirective}\n${specialistDirective}\n${speedDirective}\n${explainDirective}\n${nativeBridgeRule}\n${trainingExamples}`;
 }
 
 async function startServer() {
@@ -422,7 +453,7 @@ async function startServer() {
     });
   });
 
-  // 1. AI English Speaking Tutor (Context-aware + bilingual grammar explanation)
+  // 1. AI English Speaking Tutor (Fast or Deep Coaching + Bilingual Grammar + Idiom & Pronunciation Tips)
   app.post('/api/ai/tutor', attachOptionalFirebaseUser, rateLimitAi, async (req, res) => {
     try {
       const userMessage = clampString(req.body?.message, 1200);
@@ -435,6 +466,8 @@ async function startServer() {
       const explainLanguage = clampString(req.body?.explainLanguage || 'ENGLISH', 24);
       const persona = clampString(req.body?.persona || 'FRIENDLY', 24);
       const scenario = clampString(req.body?.scenario || 'Daily Life English', 80);
+      const speedMode = req.body?.speedMode === 'DEEP' ? 'DEEP' : 'FAST';
+      const knowledgeMode = clampString(req.body?.knowledgeMode || 'GENERAL_FLUENCY', 32);
 
       const historyRaw = Array.isArray(req.body?.history) ? req.body.history.slice(-10) : [];
       const historyLines = historyRaw
@@ -450,44 +483,221 @@ async function startServer() {
         historyLines ? `Recent Conversation:\n${historyLines}` : 'This is the start of the conversation.',
         `Latest Learner Message: "${userMessage}"`,
         '',
-        'Follow these strict fast coaching rules:',
+        'Follow these strict coaching rules:',
         '1. Accept English, broken English, Bengali, Banglish, Hindi, Hinglish, or any user language seamlessly.',
-        '2. In "reply" (1-3 crisp spoken sentences max): react warmly, speak the natural/corrected English sentence aloud so the learner hears it, and end with ONE short scenario follow-up question.',
-        '3. If the learner sentence is already natural English, set hasMistake=false, correctedSentence="", praise briefly in grammarExplanation, give 1 natural alternative, and keep the chat moving.',
+        '2. In "reply" (1-2 crisp spoken sentences + 1 short scenario question): react warmly, model the corrected sentence aloud if there was a slip, and keep conversation natural.',
+        '3. If the learner sentence is already natural English, set hasMistake=false, correctedSentence="", praise briefly in grammarExplanation, give 1 elevated naturalAlternative, plus 1 idiomTip and 1 pronunciationTip.',
       ].join('\n');
 
-      const response = await generateTextWithFallback({
-        contents: prompt,
-        config: {
-          systemInstruction: buildTutorSystemInstruction(persona, level, explainLanguage),
-          responseMimeType: 'application/json',
-          responseSchema: {
-            type: Type.OBJECT,
-            properties: {
-              reply: {type: Type.STRING},
-              hasMistake: {type: Type.BOOLEAN},
-              correctedSentence: {type: Type.STRING},
-              grammarExplanation: {type: Type.STRING},
-              naturalAlternative: {type: Type.STRING},
-              suggestedReplies: {type: Type.ARRAY, items: {type: Type.STRING}},
+      const preferredModel = speedMode === 'FAST' ? 'gemini-3.1-flash-lite' : 'gemini-4-hydrogen';
+      const response = await generateTextWithFallback(
+        {
+          contents: prompt,
+          config: {
+            systemInstruction: buildTutorSystemInstruction(
+              persona,
+              level,
+              explainLanguage,
+              knowledgeMode,
+              speedMode,
+            ),
+            responseMimeType: 'application/json',
+            responseSchema: {
+              type: Type.OBJECT,
+              properties: {
+                reply: {type: Type.STRING},
+                hasMistake: {type: Type.BOOLEAN},
+                correctedSentence: {type: Type.STRING},
+                grammarExplanation: {type: Type.STRING},
+                naturalAlternative: {type: Type.STRING},
+                idiomTip: {type: Type.STRING},
+                pronunciationTip: {type: Type.STRING},
+                suggestedReplies: {type: Type.ARRAY, items: {type: Type.STRING}},
+              },
+              required: [
+                'reply',
+                'hasMistake',
+                'correctedSentence',
+                'grammarExplanation',
+                'naturalAlternative',
+                'idiomTip',
+                'pronunciationTip',
+                'suggestedReplies',
+              ],
             },
-            required: [
-              'reply',
-              'hasMistake',
-              'correctedSentence',
-              'grammarExplanation',
-              'naturalAlternative',
-              'suggestedReplies',
-            ],
           },
         },
-      });
+        preferredModel,
+      );
 
       const parsed = JSON.parse((response.text || '{}').trim());
       res.json(parsed);
     } catch (err) {
       const {status, message} = formatAiError(err);
       res.status(status).json({error: message});
+    }
+  });
+
+  // 1a. Live Streaming AI Tutor (SSE live partial reply tokens -> full structured coaching payload)
+  app.post('/api/ai/tutor-stream', attachOptionalFirebaseUser, rateLimitAi, async (req, res) => {
+    const userMessage = clampString(req.body?.message, 1200);
+    if (!userMessage) {
+      res.status(400).json({error: 'Message text cannot be empty.'});
+      return;
+    }
+
+    res.setHeader('Content-Type', 'text/event-stream; charset=utf-8');
+    res.setHeader('Cache-Control', 'no-cache, no-transform');
+    res.setHeader('Connection', 'keep-alive');
+    res.setHeader('X-Accel-Buffering', 'no');
+    res.flushHeaders?.();
+
+    const sendEvent = (payload: Record<string, unknown>) => {
+      res.write(`data: ${JSON.stringify(payload)}\n\n`);
+    };
+
+    try {
+      const level = clampString(req.body?.level || 'BEGINNER', 24);
+      const explainLanguage = clampString(req.body?.explainLanguage || 'ENGLISH', 24);
+      const persona = clampString(req.body?.persona || 'FRIENDLY', 24);
+      const scenario = clampString(req.body?.scenario || 'Daily Life English', 80);
+      const speedMode = req.body?.speedMode === 'DEEP' ? 'DEEP' : 'FAST';
+      const knowledgeMode = clampString(req.body?.knowledgeMode || 'GENERAL_FLUENCY', 32);
+
+      const historyRaw = Array.isArray(req.body?.history) ? req.body.history.slice(-10) : [];
+      const historyLines = historyRaw
+        .map((m: Record<string, unknown>) => {
+          const role = m?.role === 'assistant' ? 'Tutor' : 'Learner';
+          return `${role}: ${clampString(m?.text, 400)}`;
+        })
+        .join('\n');
+
+      const prompt = [
+        `Active Scenario: ${scenario}`,
+        `Learner Proficiency Level: ${level}`,
+        historyLines ? `Recent Conversation:\n${historyLines}` : 'This is the start of the conversation.',
+        `Latest Learner Message: "${userMessage}"`,
+        '',
+        'OUTPUT FORMAT (strictly output ONLY these tagged lines in this exact order, no markdown or extra text):',
+        'REPLY: <1-2 warm spoken sentences + 1 short scenario question>',
+        'MISTAKE: <true or false>',
+        'CORRECTED: <natural English sentence if MISTAKE is true, otherwise NONE>',
+        'EXPLANATION: <concise grammar/praise explanation in the target explanation language>',
+        'ALTERNATIVE: <1 natural native-sounding alternative phrase>',
+        'IDIOM: <1 relevant idiom or collocation + quick meaning>',
+        'PRONUNCIATION: <1 brief word-stress or sound contrast tip>',
+        'SUGGESTED_1: <short natural English reply the learner can tap>',
+        'SUGGESTED_2: <second short natural English reply option>',
+      ].join('\n');
+
+      const preferredOrder =
+        speedMode === 'FAST'
+          ? ['gemini-3.1-flash-lite', 'gemini-4-hydrogen']
+          : ['gemini-4-hydrogen', 'gemini-3.1-flash-lite'];
+      const ready = preferredOrder.filter((m) => !isModelCoolingDown(m));
+      const cooling = preferredOrder.filter((m) => isModelCoolingDown(m));
+      const models = ready.length > 0 ? [...ready, ...cooling] : preferredOrder;
+
+      const ai = getAiClient('v1beta');
+      const systemInstruction = buildTutorSystemInstruction(
+        persona,
+        level,
+        explainLanguage,
+        knowledgeMode,
+        speedMode,
+      );
+
+      let fullText = '';
+      let lastSentReply = '';
+      let streamSuccess = false;
+      let lastErr: unknown;
+
+      for (const model of models) {
+        try {
+          const thinkingConfig =
+            model === 'gemini-3.1-flash-lite'
+              ? {thinkingLevel: ThinkingLevel.MINIMAL}
+              : {thinkingLevel: ThinkingLevel.LOW};
+
+          const stream = await ai.models.generateContentStream({
+            model,
+            contents: prompt,
+            config: {
+              systemInstruction,
+              thinkingConfig,
+            },
+          });
+
+          fullText = '';
+          for await (const chunk of stream) {
+            const delta = chunk.text || '';
+            if (!delta) continue;
+            fullText += delta;
+
+            const replyLineMatch = /REPLY:\s*([\s\S]*?)(?:\nMISTAKE:|$)/i.exec(fullText);
+            if (replyLineMatch) {
+              const partialReply = replyLineMatch[1].replace(/\r?\n/g, ' ').trim();
+              if (partialReply && partialReply !== lastSentReply) {
+                lastSentReply = partialReply;
+                sendEvent({type: 'partial_reply', text: partialReply});
+              }
+            }
+          }
+          modelCooldownUntil.delete(model);
+          streamSuccess = Boolean(fullText.trim());
+          if (streamSuccess) break;
+        } catch (err) {
+          lastErr = err;
+          markModelCooldown(model, err);
+          if (lastSentReply) {
+            // Partial output already streamed; break instead of duplicating reply
+            break;
+          }
+        }
+      }
+
+      if (!streamSuccess) {
+        const errInfo = formatAiError(lastErr || new Error('Streaming tutor unavailable.'));
+        sendEvent({type: 'error', error: errInfo.message});
+        res.end();
+        return;
+      }
+
+      const pickField = (label: string): string => {
+        const regex = new RegExp(`(?:^|\\n)${label}:\\s*(.+?)(?=\\n(?:REPLY|MISTAKE|CORRECTED|EXPLANATION|ALTERNATIVE|IDIOM|PRONUNCIATION|SUGGESTED_1|SUGGESTED_2):|$)`, 'is');
+        const m = regex.exec(fullText);
+        return m ? m[1].replace(/\r?\n/g, ' ').trim() : '';
+      };
+
+      const reply = pickField('REPLY') || lastSentReply || 'Great effort! Could you tell me a little more about that?';
+      const mistakeRaw = pickField('MISTAKE').toLowerCase();
+      const hasMistake = mistakeRaw.includes('true') || mistakeRaw === 'yes';
+      const correctedRaw = pickField('CORRECTED');
+      const correctedSentence = !hasMistake || /^none$/i.test(correctedRaw) ? '' : correctedRaw;
+      const grammarExplanation = pickField('EXPLANATION');
+      const naturalAlternative = pickField('ALTERNATIVE');
+      const idiomTip = pickField('IDIOM');
+      const pronunciationTip = pickField('PRONUNCIATION');
+      const suggestedReplies = [pickField('SUGGESTED_1'), pickField('SUGGESTED_2')].filter(Boolean);
+
+      sendEvent({
+        type: 'done',
+        payload: {
+          reply,
+          hasMistake,
+          correctedSentence,
+          grammarExplanation,
+          naturalAlternative,
+          idiomTip,
+          pronunciationTip,
+          suggestedReplies,
+        },
+      });
+      res.end();
+    } catch (err) {
+      const {message} = formatAiError(err);
+      sendEvent({type: 'error', error: message});
+      res.end();
     }
   });
 
@@ -506,6 +716,8 @@ async function startServer() {
       const explainLanguage = clampString(req.body?.explainLanguage || 'ENGLISH', 24);
       const persona = clampString(req.body?.persona || 'FRIENDLY', 24);
       const scenario = clampString(req.body?.scenario || 'Daily Life English', 80);
+      const speedMode = req.body?.speedMode === 'DEEP' ? 'DEEP' : 'FAST';
+      const knowledgeMode = clampString(req.body?.knowledgeMode || 'GENERAL_FLUENCY', 32);
 
       const historyRaw = Array.isArray(req.body?.history) ? req.body.history.slice(-8) : [];
       const historyLines = historyRaw
@@ -523,7 +735,7 @@ async function startServer() {
           ? 'First, transcribe the learner audio verbatim into "transcript" (supports English, Bengali, Hindi, Banglish/Hinglish, or any regional accent; keep grammar errors verbatim; return "" if silent).'
           : `Learner spoke: "${fallbackText}"`,
         fallbackText ? `Browser speech hint (use only if audio is unclear): "${fallbackText}"` : '',
-        'Reply fast in 1-3 crisp spoken sentences: teach the natural/corrected English sentence aloud (especially if they spoke in their native language) and end with 1 easy follow-up question.',
+        'Reply fast in 1-2 crisp spoken sentences: teach the natural/corrected English sentence aloud (especially if they spoke in their native language), include an idiomTip & pronunciationTip, and end with 1 easy follow-up question.',
       ]
         .filter(Boolean)
         .join('\n');
@@ -532,34 +744,48 @@ async function startServer() {
         ? [{inlineData: {mimeType, data: audioBase64}}, {text: instructionPrompt}]
         : [{text: instructionPrompt}];
 
-      const response = await generateTextWithFallback({
-        contents: {parts},
-        config: {
-          systemInstruction: buildTutorSystemInstruction(persona, level, explainLanguage),
-          responseMimeType: 'application/json',
-          responseSchema: {
-            type: Type.OBJECT,
-            properties: {
-              transcript: {type: Type.STRING},
-              reply: {type: Type.STRING},
-              hasMistake: {type: Type.BOOLEAN},
-              correctedSentence: {type: Type.STRING},
-              grammarExplanation: {type: Type.STRING},
-              naturalAlternative: {type: Type.STRING},
-              suggestedReplies: {type: Type.ARRAY, items: {type: Type.STRING}},
+      const preferredModel = speedMode === 'FAST' ? 'gemini-3.1-flash-lite' : 'gemini-4-hydrogen';
+      const response = await generateTextWithFallback(
+        {
+          contents: {parts},
+          config: {
+            systemInstruction: buildTutorSystemInstruction(
+              persona,
+              level,
+              explainLanguage,
+              knowledgeMode,
+              speedMode,
+            ),
+            responseMimeType: 'application/json',
+            responseSchema: {
+              type: Type.OBJECT,
+              properties: {
+                transcript: {type: Type.STRING},
+                reply: {type: Type.STRING},
+                hasMistake: {type: Type.BOOLEAN},
+                correctedSentence: {type: Type.STRING},
+                grammarExplanation: {type: Type.STRING},
+                naturalAlternative: {type: Type.STRING},
+                idiomTip: {type: Type.STRING},
+                pronunciationTip: {type: Type.STRING},
+                suggestedReplies: {type: Type.ARRAY, items: {type: Type.STRING}},
+              },
+              required: [
+                'transcript',
+                'reply',
+                'hasMistake',
+                'correctedSentence',
+                'grammarExplanation',
+                'naturalAlternative',
+                'idiomTip',
+                'pronunciationTip',
+                'suggestedReplies',
+              ],
             },
-            required: [
-              'transcript',
-              'reply',
-              'hasMistake',
-              'correctedSentence',
-              'grammarExplanation',
-              'naturalAlternative',
-              'suggestedReplies',
-            ],
           },
         },
-      });
+        preferredModel,
+      );
 
       const parsed = JSON.parse((response.text || '{}').trim());
       if (!parsed.transcript && fallbackText) parsed.transcript = fallbackText;
@@ -1036,6 +1262,133 @@ async function startServer() {
         );
       }
       res.json(parsed);
+    } catch (err) {
+      const {status, message} = formatAiError(err);
+      res.status(status).json({error: message});
+    }
+  });
+
+  // 8. 60-Second Fluency X-Ray (Honest WPM, Filler Words, CEFR Band, Native Word Upgrades & Smooth Rewrite)
+  app.post('/api/ai/fluency-xray', attachOptionalFirebaseUser, rateLimitAi, async (req, res) => {
+    try {
+      const audioBase64 = String(req.body?.audioBase64 || '').trim();
+      const mimeType = sanitizeAudioMimeType(req.body?.mimeType || 'audio/webm');
+      const fallbackText = clampString(req.body?.fallbackText, 2400);
+      const explainLanguage = clampString(req.body?.explainLanguage || 'ENGLISH', 24);
+      const topicPrompt = clampString(req.body?.topicPrompt || 'Free English Speaking Practice', 180);
+      const durationSec = Math.max(5, Math.min(180, Math.round(Number(req.body?.durationSec) || 60)));
+
+      if (!audioBase64 && !fallbackText) {
+        res.status(400).json({error: 'Record your speech or enter a short paragraph to run Fluency X-Ray.'});
+        return;
+      }
+
+      let transcript = '';
+      if (audioBase64) {
+        try {
+          transcript = await transcribeAudioBuffer(audioBase64, mimeType);
+        } catch {
+          transcript = '';
+        }
+      }
+      if (!transcript) {
+        transcript = fallbackText;
+      }
+      if (!transcript) {
+        res.status(400).json({
+          error: 'No clear speech was detected in the recording. Speak closer to your mic and try again.',
+        });
+        return;
+      }
+
+      const words = transcript.trim().split(/\s+/).filter(Boolean);
+      const wordCount = words.length;
+      const wpm = Math.max(1, Math.round((wordCount / durationSec) * 60));
+
+      const lowerText = ` ${transcript.toLowerCase()} `;
+      const fillerTargets = ['um', 'uh', 'er', 'like', 'you know', 'actually', 'basically', 'sort of', 'kind of', 'mean'];
+      const fillerWordsFound: string[] = [];
+      for (const f of fillerTargets) {
+        const escaped = f.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+        const matches = lowerText.match(new RegExp(`\\b${escaped}\\b`, 'g'));
+        if (matches && matches.length > 0) {
+          fillerWordsFound.push(`${f} (×${matches.length})`);
+        }
+      }
+
+      const langInfo = getExplainLanguageInfo(explainLanguage);
+      const nativeSummaryRule =
+        explainLanguage === 'ENGLISH'
+          ? 'Write "nativeSummaryTip" in encouraging, crisp English (2 sentences).'
+          : `Write "nativeSummaryTip" strictly in ${langInfo.scriptLabel} (2 encouraging, practical sentences).`;
+
+      const analysisPrompt = [
+        `Topic Prompt: "${topicPrompt}"`,
+        `Duration Spoken: ${durationSec} seconds (${wordCount} words, ${wpm} WPM).`,
+        `Filler Words Detected: ${fillerWordsFound.length > 0 ? fillerWordsFound.join(', ') : 'None'}`,
+        `Verbatim Learner Speech: "${transcript}"`,
+        '',
+        'Evaluate honestly (no fake scores):',
+        '- cefrBand: realistic CEFR estimate (e.g. "A2 · Elementary", "B1 · Intermediate", "B2 · Upper-Intermediate", "C1 · Advanced").',
+        '- grammarAccuracyNote: 1-2 crisp sentences identifying tense/article/flow strengths and slips.',
+        '- improvedVersion: rewrite what the learner wanted to say into smooth, natural spoken English (same ideas, elevated clarity & flow).',
+        `- ${nativeSummaryRule}`,
+        '- wordUpgrades: 3 concrete pairs upgrading basic phrases from their speech (or topic) into stronger natural English with short "reason".',
+      ].join('\n');
+
+      const response = await generateTextWithFallback(
+        {
+          contents: analysisPrompt,
+          config: {
+            systemInstruction:
+              'You are SpeakMate AI\'s Executive Speaking Analyst & IELTS/CEFR Assessor. Be warm, honest, and practical.',
+            responseMimeType: 'application/json',
+            responseSchema: {
+              type: Type.OBJECT,
+              properties: {
+                cefrBand: {type: Type.STRING},
+                grammarAccuracyNote: {type: Type.STRING},
+                improvedVersion: {type: Type.STRING},
+                nativeSummaryTip: {type: Type.STRING},
+                wordUpgrades: {
+                  type: Type.ARRAY,
+                  items: {
+                    type: Type.OBJECT,
+                    properties: {
+                      basicPhrase: {type: Type.STRING},
+                      upgradedPhrase: {type: Type.STRING},
+                      reason: {type: Type.STRING},
+                    },
+                    required: ['basicPhrase', 'upgradedPhrase', 'reason'],
+                  },
+                },
+              },
+              required: [
+                'cefrBand',
+                'grammarAccuracyNote',
+                'improvedVersion',
+                'nativeSummaryTip',
+                'wordUpgrades',
+              ],
+            },
+          },
+        },
+        'gemini-4-hydrogen',
+      );
+
+      const parsed = JSON.parse((response.text || '{}').trim());
+      res.json({
+        transcript,
+        wordCount,
+        durationSec,
+        wpm,
+        cefrBand: parsed.cefrBand || 'B1 · Intermediate',
+        fillerWordsFound,
+        grammarAccuracyNote: parsed.grammarAccuracyNote || '',
+        improvedVersion: parsed.improvedVersion || transcript,
+        nativeSummaryTip: parsed.nativeSummaryTip || '',
+        wordUpgrades: Array.isArray(parsed.wordUpgrades) ? parsed.wordUpgrades : [],
+      });
     } catch (err) {
       const {status, message} = formatAiError(err);
       res.status(status).json({error: message});

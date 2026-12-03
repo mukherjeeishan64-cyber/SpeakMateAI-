@@ -22,12 +22,24 @@ export type AccountStatus = 'ACTIVE' | 'BANNED';
 export type AppTab = 'HOME' | 'TUTOR' | 'PRACTICE' | 'PROGRESS' | 'PROFILE';
 export type PracticeModule =
   | 'NATIVE_BRIDGE'
+  | 'FLUENCY_XRAY'
+  | 'MISTAKE_VAULT'
   | 'COURSES'
   | 'GRAMMAR'
   | 'PRONUNCIATION'
   | 'SCENARIOS'
   | 'VOCABULARY'
   | 'QUIZZES';
+
+export type TutorSpeedMode = 'FAST' | 'DEEP';
+
+export type TutorKnowledgeMode =
+  | 'GENERAL_FLUENCY'
+  | 'GRAMMAR_SURGEON'
+  | 'INTERVIEW_CAREER'
+  | 'IELTS_EXAMINER'
+  | 'IDIOMS_NATIVE'
+  | 'OFFICE_EMAIL_PRO';
 
 export interface NativeBridgeWordPair {
   english: string;
@@ -42,6 +54,35 @@ export interface NativeBridgeResponse {
   nativeExplanation: string;
   wordByWord: NativeBridgeWordPair[];
   followUpQuestion: string;
+}
+
+export interface FluencyUpgradePair {
+  basicPhrase: string;
+  upgradedPhrase: string;
+  reason: string;
+}
+
+export interface FluencyXrayResponse {
+  transcript: string;
+  wordCount: number;
+  durationSec: number;
+  wpm: number;
+  cefrBand: string;
+  fillerWordsFound: string[];
+  grammarAccuracyNote: string;
+  improvedVersion: string;
+  nativeSummaryTip: string;
+  wordUpgrades: FluencyUpgradePair[];
+}
+
+export interface MistakeVaultItem {
+  id: string;
+  original: string;
+  corrected: string;
+  explanation: string;
+  source: 'TUTOR' | 'GRAMMAR' | 'QUIZ';
+  mastered: boolean;
+  createdAtMs: number;
 }
 
 export type LearningGoal = 'CAREER' | 'DAILY_SPEAKING' | 'SOCIAL_TRAVEL' | 'EXAMS_ACADEMIC';
@@ -136,6 +177,8 @@ export interface TutorTurnMessage {
   correctedSentence?: string;
   grammarExplanation?: string;
   naturalAlternative?: string;
+  idiomTip?: string;
+  pronunciationTip?: string;
   hasMistake?: boolean;
   suggestedReplies?: string[];
   timestampMs: number;
@@ -204,3 +247,28 @@ export interface QuizAttemptDoc {
   totalQuestions: number;
   xpEarned: number;
 }
+
+export type NotificationCategory =
+  | 'DAILY_PRACTICE'
+  | 'STREAK_SAVER'
+  | 'MISTAKE_REVIEW'
+  | 'WORD_OF_DAY'
+  | 'ANNOUNCEMENT'
+  | 'ACHIEVEMENT';
+
+export interface NotificationActionTarget {
+  tab: AppTab;
+  practiceModule?: PracticeModule;
+  label: string;
+}
+
+export interface AppNotificationItem {
+  id: string;
+  category: NotificationCategory;
+  title: string;
+  body: string;
+  createdAtMs: number;
+  read: boolean;
+  action?: NotificationActionTarget;
+}
+
