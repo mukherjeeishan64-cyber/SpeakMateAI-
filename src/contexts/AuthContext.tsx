@@ -2,11 +2,13 @@ import React, {createContext, useCallback, useContext, useEffect, useState} from
 import {
   User,
   createUserWithEmailAndPassword,
+  getRedirectResult,
   onAuthStateChanged,
   sendEmailVerification,
   sendPasswordResetEmail,
   signInWithEmailAndPassword,
   signInWithPopup,
+  signInWithRedirect,
   signOut,
   updateProfile,
 } from 'firebase/auth';
@@ -14,7 +16,6 @@ import {
   collection,
   doc,
   onSnapshot,
-  orderBy,
   query,
   serverTimestamp,
   setDoc,
@@ -53,6 +54,119 @@ import {
 
 const PRIMARY_ADMIN_EMAIL = 'isngaming039@gmail.com';
 
+export interface FormattedAuthError {
+  code: string;
+  message: string;
+  unauthorizedHost?: string;
+  canRetryWithRedirect?: boolean;
+}
+
+export function formatFirebaseAuthError(err: unknown): FormattedAuthError {
+  const rawCode =
+    typeof err === 'object' && err !== null && 'code' in err
+      ? String((err as {code?: unknown}).code || '')
+      : '';
+  const rawMessage = err instanceof Error ? err.message : String(err || '');
+  const codeMatch = rawMessage.match(/\(?(auth\/[a-z0-9-]+)\)?/i);
+  const code = rawCode || (codeMatch ? codeMatch[1] : '');
+  const currentHost = typeof window !== 'undefined' ? window.location.hostname : '';
+  const inIframe =
+    typeof window !== 'undefined' &&
+    (() => {
+      try {
+        return window.self !== window.top;
+      } catch {
+        return true;
+      }
+    })();
+
+  switch (code) {
+    case 'auth/unauthorized-domain':
+      return {
+        code,
+        unauthorizedHost: currentHost || undefined,
+        message: currentHost
+          ? `Domain "${currentHost}" is not authorized in Firebase yet. Add it under Firebase Console -> Authentication -> Settings -> Authorized domains.`
+          : 'This app domain is not authorized in Firebase Console -> Authentication -> Settings -> Authorized domains.',
+      };
+    case 'auth/popup-blocked':
+      return {
+        code,
+        canRetryWithRedirect: !inIframe,
+        message: inIframe
+          ? 'Sign-in popup was blocked by your browser. Please allow popups for this site and try again.'
+          : 'Sign-in popup was blocked by your browser. Tap "Try Redirect Sign-In" below to continue with Google.',
+      };
+    case 'auth/popup-closed-by-user':
+    case 'auth/cancelled-popup-request':
+      return {
+        code,
+        canRetryWithRedirect: !inIframe,
+        message: !inIframe
+          ? 'Google sign-in window closed before finishing. Try again or use Redirect Sign-In below.'
+          : 'Google sign-in window was closed before finishing. Please try again.',
+      };
+    case 'auth/operation-not-supported-in-this-environment':
+    case 'auth/web-storage-unsupported':
+      return {
+        code,
+        canRetryWithRedirect: !inIframe,
+        message: 'Popup sign-in is not supported in this browser view. Try Redirect Sign-In or Email sign-in below.',
+      };
+    case 'auth/operation-not-allowed':
+      return {
+        code,
+        message: 'Google Sign-In is currently disabled in Firebase Authentication. Enable Google provider in Firebase Console or sign in with Email below.',
+      };
+    case 'auth/account-exists-with-different-credential':
+      return {
+        code,
+        message: 'An account already exists with this email using Email & Password. Sign in with your email and password instead.',
+      };
+    case 'auth/network-request-failed':
+      return {
+        code,
+        message: 'Network connection error while contacting Google/Firebase. Check your internet connection and retry.',
+      };
+    case 'auth/invalid-credential':
+    case 'auth/wrong-password':
+    case 'auth/user-not-found':
+      return {
+        code,
+        message: 'Incorrect email or password. Please check and try again.',
+      };
+    case 'auth/email-already-in-use':
+      return {
+        code,
+        message: 'This email is already registered. Switch to Sign In or reset your password.',
+      };
+    case 'auth/weak-password':
+      return {
+        code,
+        message: 'Password is too weak. Use at least 6 characters.',
+      };
+    case 'auth/too-many-requests':
+      return {
+        code,
+        message: 'Too many attempts. Please wait a minute and try again.',
+      };
+    case 'auth/internal-error':
+      return {
+        code,
+        canRetryWithRedirect: !inIframe,
+        message: !inIframe
+          ? 'Browser blocked the Google sign-in frame. Tap "Try Redirect Sign-In" below or use Email sign-in.'
+          : 'Google sign-in encountered an internal browser error. Please allow third-party cookies/popups or use Email sign-in.',
+      };
+    default:
+      return {
+        code: code || 'auth/unknown',
+        canRetryWithRedirect: !inIframe && rawMessage.toLowerCase().includes('popup'),
+        message: rawMessage || 'Authentication failed. Please try again.',
+      };
+  }
+}
+
 interface AuthContextValue {
   user: User | null;
   authReady: boolean;
@@ -65,8 +179,11 @@ interface AuthContextValue {
   conversations: ConversationSummaryDoc[];
   mySubRequests: SubscriptionRequestDoc[];
   themeMode: ThemeMode;
+  authRedirectError: string | null;
+  clearAuthRedirectError: () => void;
   setThemeMode: (mode: ThemeMode) => Promise<void>;
   signInWithGoogle: () => Promise<void>;
+  signInWithGoogleRedirect: () => Promise<void>;
   signInEmail: (email: string, password: string) => Promise<void>;
   registerEmail: (name: string, email: string, password: string) => Promise<void>;
   sendResetEmail: (email: string) => Promise<void>;
@@ -103,6 +220,11 @@ export const AuthProvider: React.FC<{children: React.ReactNode}> = ({children}) 
   const [authReady, setAuthReady] = useState(false);
   const [profile, setProfile] = useState<UserProfile | null>(null);
   const [themeMode, setThemeState] = useState<ThemeMode>(loadLocalTheme);
+  const [authRedirectError, setAuthRedirectError] = useState<string | null>(null);
+
+  const clearAuthRedirectError = useCallback(() => {
+    setAuthRedirectError(null);
+  }, []);
 
   const isAdmin = Boolean(
     user?.emailVerified && user?.email?.toLowerCase() === PRIMARY_ADMIN_EMAIL,
@@ -131,6 +253,13 @@ export const AuthProvider: React.FC<{children: React.ReactNode}> = ({children}) 
   }, [themeMode]);
 
   useEffect(() => {
+    let active = true;
+    getRedirectResult(auth).catch((err) => {
+      if (!active) return;
+      const formatted = formatFirebaseAuthError(err);
+      setAuthRedirectError(formatted.message);
+    });
+
     const unsub = onAuthStateChanged(auth, (nextUser) => {
       setUser(nextUser);
       setAuthReady(true);
@@ -139,9 +268,14 @@ export const AuthProvider: React.FC<{children: React.ReactNode}> = ({children}) 
         setProfile(null);
         setConversations([]);
         setMySubRequests([]);
+      } else {
+        setAuthRedirectError(null);
       }
     });
-    return unsub;
+    return () => {
+      active = false;
+      unsub();
+    };
   }, []);
 
   // Public curriculum & announcements listeners
@@ -411,13 +545,17 @@ export const AuthProvider: React.FC<{children: React.ReactNode}> = ({children}) 
     const convQuery = query(
       collection(db, 'users', user.uid, 'conversations'),
       where('userId', '==', user.uid),
-      orderBy('updatedAt', 'desc'),
     );
     const unsubConv = onSnapshot(
       convQuery,
       (snap) => {
+        const sortedDocs = [...snap.docs].sort((a, b) => {
+          const aTs = a.data().updatedAt?.toMillis?.() ?? 0;
+          const bTs = b.data().updatedAt?.toMillis?.() ?? 0;
+          return bTs - aTs;
+        });
         setConversations(
-          snap.docs.map((d) => {
+          sortedDocs.map((d) => {
             const data = d.data();
             return {
               sessionId: String(data.sessionId || d.id),
@@ -532,8 +670,44 @@ export const AuthProvider: React.FC<{children: React.ReactNode}> = ({children}) 
     [profile, updateProfileFields, user],
   );
 
+  const signInWithGoogleRedirect = async () => {
+    setAuthRedirectError(null);
+    await signInWithRedirect(auth, googleProvider);
+  };
+
   const signInWithGoogle = async () => {
-    await signInWithPopup(auth, googleProvider);
+    setAuthRedirectError(null);
+    const inIframe = (() => {
+      try {
+        return window.self !== window.top;
+      } catch {
+        return true;
+      }
+    })();
+    const isStandalonePwa =
+      window.matchMedia('(display-mode: standalone)').matches ||
+      (window.navigator as unknown as {standalone?: boolean}).standalone === true;
+
+    try {
+      await signInWithPopup(auth, googleProvider);
+    } catch (err) {
+      const code =
+        typeof err === 'object' && err !== null && 'code' in err
+          ? String((err as {code?: unknown}).code || '')
+          : '';
+      const shouldFallbackToRedirect =
+        !inIframe &&
+        (code === 'auth/popup-blocked' ||
+          code === 'auth/operation-not-supported-in-this-environment' ||
+          code === 'auth/web-storage-unsupported' ||
+          (isStandalonePwa && (code === 'auth/internal-error' || code === 'auth/popup-closed-by-user')));
+
+      if (shouldFallbackToRedirect) {
+        await signInWithRedirect(auth, googleProvider);
+        return;
+      }
+      throw err;
+    }
   };
 
   const signInEmail = async (email: string, password: string) => {
@@ -715,8 +889,11 @@ export const AuthProvider: React.FC<{children: React.ReactNode}> = ({children}) 
         conversations,
         mySubRequests,
         themeMode,
+        authRedirectError,
+        clearAuthRedirectError,
         setThemeMode,
         signInWithGoogle,
+        signInWithGoogleRedirect,
         signInEmail,
         registerEmail,
         sendResetEmail,

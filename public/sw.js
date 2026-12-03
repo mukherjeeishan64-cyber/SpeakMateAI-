@@ -1,4 +1,4 @@
-const CACHE_NAME = 'speakmate-shell-v5';
+const CACHE_NAME = 'speakmate-shell-v6';
 const PRECACHE_URLS = [
   '/manifest.webmanifest',
   '/pwa-192x192.png',
@@ -172,7 +172,13 @@ self.addEventListener('fetch', (event) => {
 
   const url = new URL(request.url);
   if (url.origin !== self.location.origin) return;
-  if (url.pathname.startsWith('/api/') || url.pathname.startsWith('/ws')) return;
+  if (
+    url.pathname.startsWith('/api/') ||
+    url.pathname.startsWith('/ws') ||
+    url.pathname.startsWith('/__/')
+  ) {
+    return;
+  }
 
   event.respondWith(
     fetch(request)

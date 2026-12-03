@@ -1,18 +1,39 @@
-import React, {useState} from 'react';
-import {AlertCircle, CheckCircle2, Lock, Mail, RefreshCw, ShieldCheck, User as UserIcon} from 'lucide-react';
-import {useAuth} from '../contexts/AuthContext.tsx';
+import React, {useEffect, useState} from 'react';
+import {
+  AlertCircle,
+  CheckCircle2,
+  Copy,
+  Lock,
+  Mail,
+  RefreshCw,
+  ShieldCheck,
+  User as UserIcon,
+} from 'lucide-react';
+import {
+  FormattedAuthError,
+  formatFirebaseAuthError,
+  useAuth,
+} from '../contexts/AuthContext.tsx';
 
 interface AuthViewProps {
   onClose?: () => void;
+  onContinueAsGuest?: () => void;
   onSuccessToast: (msg: string) => void;
 }
 
 type AuthMode = 'LOGIN' | 'REGISTER' | 'RESET';
 
-export const AuthView: React.FC<AuthViewProps> = ({onClose, onSuccessToast}) => {
+export const AuthView: React.FC<AuthViewProps> = ({
+  onClose,
+  onContinueAsGuest,
+  onSuccessToast,
+}) => {
   const {
     user,
+    authRedirectError,
+    clearAuthRedirectError,
     signInWithGoogle,
+    signInWithGoogleRedirect,
     signInEmail,
     registerEmail,
     sendResetEmail,
@@ -26,8 +47,19 @@ export const AuthView: React.FC<AuthViewProps> = ({onClose, onSuccessToast}) => 
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<string | null>(null);
+  const [authError, setAuthError] = useState<FormattedAuthError | null>(null);
   const [info, setInfo] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (authRedirectError) {
+      setAuthError({code: 'auth/redirect-error', message: authRedirectError});
+    }
+  }, [authRedirectError]);
+
+  const error = authError?.message || null;
+  const setError = (msg: string | null) => {
+    setAuthError(msg ? {code: 'auth/custom', message: msg} : null);
+  };
 
   if (user && !user.emailVerified) {
     return (
@@ -119,7 +151,8 @@ export const AuthView: React.FC<AuthViewProps> = ({onClose, onSuccessToast}) => 
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    setError(null);
+    setAuthError(null);
+    clearAuthRedirectError();
     setInfo(null);
     setBusy(true);
     try {
@@ -141,7 +174,7 @@ export const AuthView: React.FC<AuthViewProps> = ({onClose, onSuccessToast}) => 
         setInfo('Password reset link sent to your email.');
       }
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Authentication failed.');
+      setAuthError(formatFirebaseAuthError(err));
     } finally {
       setBusy(false);
     }
@@ -152,7 +185,7 @@ export const AuthView: React.FC<AuthViewProps> = ({onClose, onSuccessToast}) => 
       <div className="flex items-center justify-between gap-2">
         <div>
           <h2 className="font-display text-xl font-bold text-slate-900 dark:text-slate-100">
-            {mode === 'LOGIN' ? 'Welcome Back' : mode === 'REGISTER' ? 'Create Account' : 'Reset Password'}
+            {mode === 'LOGIN' ? 'Sign In to SpeakMate AI' : mode === 'REGISTER' ? 'Create Account' : 'Reset Password'}
           </h2>
           <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
             Save XP, streaks, voice sessions, and completed lessons in Firebase.
@@ -166,23 +199,25 @@ export const AuthView: React.FC<AuthViewProps> = ({onClose, onSuccessToast}) => 
         disabled={busy}
         onClick={async () => {
           setBusy(true);
-          setError(null);
+          setAuthError(null);
+          clearAuthRedirectError();
+          setInfo(null);
           try {
             await signInWithGoogle();
             onSuccessToast('Signed in with Google.');
             onClose?.();
           } catch (err) {
-            setError(err instanceof Error ? err.message : 'Google Sign-In failed.');
+            setAuthError(formatFirebaseAuthError(err));
           } finally {
             setBusy(false);
           }
         }}
-        className="w-full min-h-[44px] px-4 py-2.5 rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800/70 hover:bg-slate-100 dark:hover:bg-slate-800 text-slate-900 dark:text-slate-100 text-sm font-semibold flex items-center justify-center gap-2.5 cursor-pointer transition-colors"
+        className="w-full min-h-[46px] px-4 py-2.5 rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800/70 hover:bg-slate-100 dark:hover:bg-slate-800 text-slate-900 dark:text-slate-100 text-sm font-semibold flex items-center justify-center gap-2.5 cursor-pointer transition-colors"
       >
-        <svg className="w-4 h-4" viewBox="0 0 24 24" aria-hidden="true">
+        <svg className="w-4 h-4 shrink-0" viewBox="0 0 24 24" aria-hidden="true">
           <path fill="#EA4335" d="M12 10.2v3.9h5.5c-.2 1.3-1.5 3.8-5.5 3.8-3.3 0-6-2.7-6-6s2.7-6 6-6c1.9 0 3.1.8 3.9 1.5l2.7-2.6C16.9 3.2 14.7 2.2 12 2.2 6.6 2.2 2.2 6.6 2.2 12s4.4 9.8 9.8 9.8c5.7 0 9.4-4 9.4-9.6 0-.6-.1-1.1-.2-1.6H12z" />
         </svg>
-        Continue with Google
+        <span className="whitespace-nowrap">Continue with Google</span>
       </button>
 
       <div className="flex items-center gap-3">
@@ -242,10 +277,48 @@ export const AuthView: React.FC<AuthViewProps> = ({onClose, onSuccessToast}) => 
           </label>
         )}
 
-        {error && (
-          <div className="flex items-start gap-2 text-xs text-rose-600 dark:text-rose-400 bg-rose-500/10 border border-rose-500/30 rounded-xl p-3">
-            <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
-            <span>{error}</span>
+        {authError && (
+          <div className="text-xs text-rose-600 dark:text-rose-400 bg-rose-500/10 border border-rose-500/30 rounded-xl p-3 space-y-2.5">
+            <div className="flex items-start gap-2">
+              <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
+              <span className="leading-relaxed">{authError.message}</span>
+            </div>
+            {authError.unauthorizedHost && (
+              <div className="flex flex-wrap items-center gap-2 pt-0.5">
+                <code className="px-2 py-1 rounded bg-white/70 dark:bg-slate-950/70 border border-rose-500/20 font-mono text-[11px] text-slate-800 dark:text-slate-200">
+                  {authError.unauthorizedHost}
+                </code>
+                <button
+                  type="button"
+                  onClick={() => {
+                    void navigator.clipboard?.writeText(authError.unauthorizedHost || '');
+                    onSuccessToast('Domain copied. Add it in Firebase Authorized domains.');
+                  }}
+                  className="px-2.5 py-1 rounded-lg bg-rose-600 hover:bg-rose-500 text-white text-[11px] font-semibold inline-flex items-center gap-1 cursor-pointer"
+                >
+                  <Copy className="w-3 h-3" /> Copy Domain
+                </button>
+              </div>
+            )}
+            {authError.canRetryWithRedirect && (
+              <button
+                type="button"
+                disabled={busy}
+                onClick={async () => {
+                  setBusy(true);
+                  setAuthError(null);
+                  try {
+                    await signInWithGoogleRedirect();
+                  } catch (err) {
+                    setAuthError(formatFirebaseAuthError(err));
+                    setBusy(false);
+                  }
+                }}
+                className="w-full min-h-[40px] px-3 rounded-lg bg-slate-900 dark:bg-slate-800 hover:opacity-90 text-white text-xs font-semibold cursor-pointer"
+              >
+                Try Google Redirect Sign-In
+              </button>
+            )}
           </div>
         )}
         {info && (
@@ -258,7 +331,7 @@ export const AuthView: React.FC<AuthViewProps> = ({onClose, onSuccessToast}) => 
         <button
           type="submit"
           disabled={busy}
-          className="w-full min-h-[44px] px-4 py-2.5 rounded-xl bg-teal-600 hover:bg-teal-500 disabled:opacity-60 text-white text-sm font-semibold cursor-pointer transition-colors"
+          className="w-full min-h-[46px] px-4 py-2.5 rounded-xl bg-teal-600 hover:bg-teal-500 disabled:opacity-60 text-white text-sm font-semibold cursor-pointer transition-colors"
         >
           {busy
             ? 'Working...'
@@ -310,6 +383,18 @@ export const AuthView: React.FC<AuthViewProps> = ({onClose, onSuccessToast}) => 
           </button>
         )}
       </div>
+
+      {onContinueAsGuest && (
+        <div className="pt-2 border-t border-slate-200 dark:border-slate-800">
+          <button
+            type="button"
+            onClick={onContinueAsGuest}
+            className="w-full min-h-[42px] px-4 py-2 rounded-xl text-xs font-semibold text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800/80 transition-colors cursor-pointer"
+          >
+            Continue as Guest without signing in
+          </button>
+        </div>
+      )}
     </div>
   );
 };

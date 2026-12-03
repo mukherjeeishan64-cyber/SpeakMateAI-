@@ -19,6 +19,7 @@ import speakmateLogo from './assets/images/speakmate_logo.png';
 import {AiTutorView} from './components/AiTutorView.tsx';
 import {AuthView} from './components/AuthView.tsx';
 import {HomeDashboardView} from './components/HomeDashboardView.tsx';
+import {LaunchLoginView} from './components/LaunchLoginView.tsx';
 import {OfflineIndicator} from './components/OfflineIndicator.tsx';
 import {OnboardingFlow} from './components/OnboardingFlow.tsx';
 import {PracticeHubView} from './components/PracticeHubView.tsx';
@@ -76,6 +77,15 @@ export default function App() {
     getLocalOnboardingState(),
   );
   const [retakeOnboarding, setRetakeOnboarding] = useState(false);
+  const [guestAccess, setGuestAccess] = useState<boolean>(() => {
+    if (typeof window === 'undefined') return false;
+    try {
+      return window.sessionStorage.getItem('speakmate_guest_session') === '1';
+    } catch {
+      return false;
+    }
+  });
+  const hadVerifiedUserRef = React.useRef(false);
 
   const showToast = (msg: string) => {
     setToast(msg);
@@ -87,6 +97,35 @@ export default function App() {
   useEffect(() => {
     return subscribeLocalOnboardingState(setOnboardingState);
   }, []);
+
+  useEffect(() => {
+    if (user && user.emailVerified) {
+      hadVerifiedUserRef.current = true;
+      setGuestAccess(false);
+      try {
+        window.sessionStorage.removeItem('speakmate_guest_session');
+      } catch {
+        // ignore
+      }
+    } else if (hadVerifiedUserRef.current && !user) {
+      hadVerifiedUserRef.current = false;
+      setGuestAccess(false);
+      try {
+        window.sessionStorage.removeItem('speakmate_guest_session');
+      } catch {
+        // ignore
+      }
+    }
+  }, [user]);
+
+  const enterGuestAccess = () => {
+    setGuestAccess(true);
+    try {
+      window.sessionStorage.setItem('speakmate_guest_session', '1');
+    } catch {
+      // ignore
+    }
+  };
 
   const isBannedAccount = Boolean(user && profile?.accountStatus === 'BANNED' && !isAdmin);
   const isCheckingBanStatus = Boolean(user && user.emailVerified && !profile && !isAdmin);
@@ -129,6 +168,28 @@ export default function App() {
       <div className="min-h-screen flex items-center justify-center bg-slate-50 dark:bg-[#0B0F17]">
         <div className="w-8 h-8 rounded-full border-2 border-teal-500 border-t-transparent animate-spin" />
       </div>
+    );
+  }
+
+  const requiresLaunchLogin = (!user || !user.emailVerified) && !guestAccess;
+
+  if (requiresLaunchLogin) {
+    return (
+      <>
+        <LaunchLoginView
+          onContinueAsGuest={enterGuestAccess}
+          onSuccessToast={showToast}
+        />
+        <OfflineIndicator />
+        {toast && (
+          <div
+            role="status"
+            className="fixed bottom-6 right-4 z-50 max-w-sm rounded-xl bg-slate-900 dark:bg-slate-800 text-white border border-slate-700 px-4 py-3 text-xs font-medium shadow-xl"
+          >
+            {toast}
+          </div>
+        )}
+      </>
     );
   }
 
